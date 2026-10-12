@@ -9,17 +9,21 @@ typedef struct {
     int height;
 } sizesTestCases;
 
+// Its CHECK_AND_FAILs return from here only, so the caller still frees fb.
+static int check_all_pixels_black(const Framebuffer *fb) {
+    CHECK_AND_FAIL(fb->pixels != NULL);
+    for (int index = 0; index < fb->height * fb->width; index++) {
+        CHECK_AND_FAIL(fb->pixels[index] == BLACK);
+    }
+    return CHECK_RESULT();
+}
+
 static int check_creates_black_framebuffer(const sizesTestCases *tc) {
     Framebuffer *fb = framebuffer_create(tc->width, tc->height);
     CHECK_AND_FAIL(fb != NULL);
     CHECK(fb->width == tc->width);
     CHECK(fb->height == tc->height);
-    CHECK_AND_FAIL(fb->pixels != NULL);
-
-    for (int index = 0; index < fb->height * fb->width; index++) {
-        CHECK_AND_FAIL(fb->pixels[index] == BLACK);
-    }
-
+    (void)check_all_pixels_black(fb);
     framebuffer_destroy(fb);
     return CHECK_RESULT();
 }

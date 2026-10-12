@@ -13,6 +13,8 @@
  * going. CHECK_AND_FAIL records it the same way, then returns the failing
  * result from the current function, so it stops a loop at the first bad item
  * and guards later checks (e.g. against a NULL). The function must return int.
+ * It skips the rest of the function, cleanup included: put early-exit checks
+ * in a helper and free resources in the caller, or the leak check fails.
  *
  *   CHECK_AND_FAIL(buf != NULL);
  *   for (int i = 0; i < n; i++)
