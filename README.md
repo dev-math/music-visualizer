@@ -32,6 +32,7 @@ Make targets:
 | `make run` | Debug build and run |
 | `make run watch` | Rebuild and relaunch on `.c`/`.h` changes |
 | `make test` | Build and run every `*_test.c` (unit tests next to the code at the repo root, higher-level tests in `tests/`) |
+| `make format` | Apply clang-format (also runs automatically before `make`, `make run` and `make test`) |
 | `make ci` | Format check + `-Werror` build + tests (what the pre-commit hook runs) |
 | `make release` | Optimized build → `build/release/visualizer` |
 | `make image` | Distroless runtime image `cg-visualizer` (run on the host) |

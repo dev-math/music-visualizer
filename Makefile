@@ -33,7 +33,7 @@ DEVCONTAINER_PERSONAL ?= $(HOME)/.config/devcontainer/personal.json
 DEVCONTAINER_LOCAL := .devcontainer/local/devcontainer.json
 DEVCONTAINER_ARGS = --workspace-folder . --override-config $(DEVCONTAINER_LOCAL) --docker-path podman
 
-.PHONY: all run watch test ci release image clean format-check sdl3-check \
+.PHONY: all run watch test ci release image clean format format-check sdl3-check \
 	dev-up dev-shell dev-rebuild dev-down FORCE
 
 all: $(DEBUG_BIN)
@@ -71,13 +71,18 @@ image:
 clean:
 	rm -rf build
 
+# Debug and test builds format first (order-only, so it runs before compiling
+# without forcing rebuilds); ci only checks, so unformatted commits still fail.
+format:
+	clang-format -i $(FORMAT_SRC)
+
 format-check:
 	clang-format --dry-run -Werror $(FORMAT_SRC)
 
 sdl3-check:
 	@pkg-config --exists sdl3 || { echo "error: pkg-config cannot find sdl3 (expected libsdl3-dev; build inside the dev container)" >&2; exit 1; }
 
-$(DEBUG_BIN): $(APP_SRC) $(APP_HDR) | sdl3-check
+$(DEBUG_BIN): $(APP_SRC) $(APP_HDR) | sdl3-check format
 	@mkdir -p $(@D)
 	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) $(SDL_CFLAGS) -o $@ $(APP_SRC) $(SDL_LIBS)
 
@@ -87,7 +92,7 @@ $(RELEASE_BIN): $(APP_SRC) $(APP_HDR) | sdl3-check
 
 # Tests link the non-main sources without SDL, so they run headless.
 # _POSIX_C_SOURCE exposes fork/waitpid under -std=c17 for CHECK_ABORTS.
-build/%_test: %_test.c tests/check.h $(LIB_SRC) $(APP_HDR)
+build/%_test: %_test.c tests/check.h $(LIB_SRC) $(APP_HDR) | format
 	@mkdir -p $(@D)
 	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) -D_POSIX_C_SOURCE=200809L -I. -o $@ $< $(LIB_SRC) -lm
 
