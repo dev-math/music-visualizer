@@ -7,15 +7,17 @@ RELEASE_FLAGS := -O2 -DNDEBUG
 SDL_CFLAGS = $(shell pkg-config --cflags sdl3)
 SDL_LIBS = $(shell pkg-config --libs sdl3)
 
-APP_SRC := $(wildcard src/*.c)
-APP_HDR := $(wildcard src/*.h)
-LIB_SRC := $(filter-out src/main.c,$(APP_SRC))
-TEST_SRC := $(wildcard tests/test_*.c)
-FORMAT_SRC := $(wildcard src/*.[ch] tests/*.[ch])
+# Sources live at the repo root. Unit tests sit next to the code (*_test.c);
+# tests/ holds higher-level tests. Both are kept out of the app build.
+APP_SRC := $(filter-out %_test.c,$(wildcard *.c))
+APP_HDR := $(wildcard *.h)
+LIB_SRC := $(filter-out main.c,$(APP_SRC))
+TEST_SRC := $(wildcard *_test.c tests/*_test.c)
+FORMAT_SRC := $(wildcard *.[ch] tests/*.[ch])
 
 DEBUG_BIN := build/debug/visualizer
 RELEASE_BIN := build/release/visualizer
-TEST_BINS := $(TEST_SRC:tests/%.c=build/tests/%)
+TEST_BINS := $(TEST_SRC:%.c=build/%)
 
 IMAGE_NAME := cg-visualizer
 
@@ -36,12 +38,13 @@ DEVCONTAINER_ARGS = --workspace-folder . --override-config $(DEVCONTAINER_LOCAL)
 
 all: $(DEBUG_BIN)
 
-# `make run watch` rebuilds and relaunches on src/ changes. No dependency on
-# the binary here so a failed build keeps watching instead of exiting; the
-# nested make only sees the `run` goal, so it builds and launches once.
+# `make run watch` rebuilds and relaunches on .c/.h changes (watchexec skips
+# gitignored paths such as build/). No dependency on the binary here so a
+# failed build keeps watching instead of exiting; the nested make only sees
+# the `run` goal, so it builds and launches once.
 ifneq ($(filter watch,$(MAKECMDGOALS)),)
 run:
-	$(WATCHEXEC) --restart --exts c,h --watch src -- $(MAKE) run
+	$(WATCHEXEC) --restart --exts c,h -- $(MAKE) run
 else
 run: $(DEBUG_BIN)
 	./$(DEBUG_BIN)
@@ -83,9 +86,9 @@ $(RELEASE_BIN): $(APP_SRC) $(APP_HDR) | sdl3-check
 	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) $(SDL_CFLAGS) -o $@ $(APP_SRC) $(SDL_LIBS)
 
 # Tests link the non-main sources without SDL, so they run headless.
-build/tests/%: tests/%.c tests/check.h $(LIB_SRC) $(APP_HDR)
+build/%_test: %_test.c tests/check.h $(LIB_SRC) $(APP_HDR)
 	@mkdir -p $(@D)
-	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) -Isrc -o $@ $< $(LIB_SRC) -lm
+	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) -I. -o $@ $< $(LIB_SRC) -lm
 
 dev-up: $(DEVCONTAINER_LOCAL)
 	$(DEVCONTAINER) up $(DEVCONTAINER_ARGS)

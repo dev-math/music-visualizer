@@ -30,8 +30,8 @@ Make targets:
 | `make dev-up` / `dev-shell` / `dev-down` / `dev-rebuild` | Dev container lifecycle (host) |
 | `make` | Debug build with ASan/UBSan → `build/debug/visualizer` |
 | `make run` | Debug build and run |
-| `make run watch` | Rebuild and relaunch on `src/` changes |
-| `make test` | Build and run `tests/test_*.c` |
+| `make run watch` | Rebuild and relaunch on `.c`/`.h` changes |
+| `make test` | Build and run every `*_test.c` (unit tests next to the code at the repo root, higher-level tests in `tests/`) |
 | `make ci` | Format check + `-Werror` build + tests (what the pre-commit hook runs) |
 | `make release` | Optimized build → `build/release/visualizer` |
 | `make image` | Distroless runtime image `cg-visualizer` (run on the host) |
