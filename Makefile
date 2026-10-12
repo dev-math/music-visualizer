@@ -19,22 +19,40 @@ TEST_BINS := $(TEST_SRC:tests/%.c=build/tests/%)
 
 IMAGE_NAME := cg-visualizer
 
-# Host tools come from mise.toml; `mise exec` works without shell activation.
+# Tools come from mise.toml; `mise exec` works without shell activation.
 DEVCONTAINER := mise exec -- devcontainer
 JQ := mise exec -- jq
+# Naming the tool makes mise install it if missing, so a mise.toml bump
+# applies in a running container without recreating it.
+WATCHEXEC := mise exec watchexec -- watchexec
 # Personal additions (mounts, env, lifecycle commands) merged into the
 # project config; lives outside the repo and is optional.
 DEVCONTAINER_PERSONAL ?= $(HOME)/.config/devcontainer/personal.json
 DEVCONTAINER_LOCAL := .devcontainer/local/devcontainer.json
 DEVCONTAINER_ARGS = --workspace-folder . --override-config $(DEVCONTAINER_LOCAL) --docker-path podman
 
-.PHONY: all run test ci release image clean format-check sdl3-check \
+.PHONY: all run watch test ci release image clean format-check sdl3-check \
 	dev-up dev-shell dev-rebuild dev-down FORCE
 
 all: $(DEBUG_BIN)
 
+# `make run watch` rebuilds and relaunches on src/ changes. No dependency on
+# the binary here so a failed build keeps watching instead of exiting; the
+# nested make only sees the `run` goal, so it builds and launches once.
+ifneq ($(filter watch,$(MAKECMDGOALS)),)
+run:
+	$(WATCHEXEC) --restart --exts c,h --watch src -- $(MAKE) run
+else
 run: $(DEBUG_BIN)
 	./$(DEBUG_BIN)
+endif
+
+watch:
+ifeq ($(filter run,$(MAKECMDGOALS)),)
+	$(error watch only modifies run; use 'make run watch')
+else
+	@:
+endif
 
 release: $(RELEASE_BIN)
 

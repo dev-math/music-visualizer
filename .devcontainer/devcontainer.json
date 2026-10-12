@@ -31,6 +31,7 @@
   ],
   "containerEnv": {
     "MISE_DATA_DIR": "/mnt/mise-data",
+    "MISE_DISABLE_TOOLS": "devcontainer-cli",
     "XDG_RUNTIME_DIR": "/tmp/xdg",
     "WAYLAND_DISPLAY": "${localEnv:WAYLAND_DISPLAY}",
     "SDL_VIDEO_DRIVER": "wayland",
@@ -40,7 +41,7 @@
     "PATH": "${containerEnv:PATH}:/mnt/mise-data/shims",
     "SSH_AUTH_SOCK": "/ssh-agent"
   },
-  "postCreateCommand": "mise trust --yes",
+  "postCreateCommand": "mise trust --yes && mise install",
   "remoteUser": "dev",
   "updateRemoteUserUID": false
 }

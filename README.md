@@ -9,7 +9,7 @@ Made for a grade project at my bachelor class about Computer Graphics
 
 Host requirements: podman and [mise](https://mise.jdx.dev). Everything else (gcc, SDL3, clang-format) lives in the container.
 
-Install the pinned host tools (devcontainer CLI, jq) from `mise.toml`:
+Install the pinned host tools (devcontainer CLI, jq) from `mise.toml` (it also pins watchexec, which the dev container installs on creation for `make run watch`):
 ```sh
 mise install
 ```
@@ -30,6 +30,7 @@ Make targets:
 | `make dev-up` / `dev-shell` / `dev-down` / `dev-rebuild` | Dev container lifecycle (host) |
 | `make` | Debug build with ASan/UBSan → `build/debug/visualizer` |
 | `make run` | Debug build and run |
+| `make run watch` | Rebuild and relaunch on `src/` changes |
 | `make test` | Build and run `tests/test_*.c` |
 | `make ci` | Format check + `-Werror` build + tests (what the pre-commit hook runs) |
 | `make release` | Optimized build → `build/release/visualizer` |
