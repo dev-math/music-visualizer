@@ -42,6 +42,15 @@ Pre-commit CI, activated once per clone with `git config core.hooksPath .githook
 
 ## How does it work?
 
+The visualizer draws every frame itself, pixel by pixel, without OpenGL.
+
+1. **Framebuffer**: represent our canvas, the image being drawn, a flat array of `width × height` 32-bit colors in row-major order. Drawing code writes pixels into it with `framebuffer_put_pixel`.
+The canvas representation start at (0,0) at goes to top-left to bottom-right (x,y).
+
+2. **PPM output**: saves a framebuffer as a `.ppm` image file, to inspect a frame without a window.
+
+Planned next: an SDL3 window that shows the framebuffer every frame, then line and triangle rasterization, a 3D pipeline, audio analysis and Milkdrop-style feedback effects (see [docs/project-plan.md](docs/project-plan.md)).
+
 ## References
 - <https://en.wikipedia.org/wiki/MilkDrop>
 - <https://www.geisswerks.com/milkdrop/>
