@@ -1,0 +1,45 @@
+# <name>
+
+This is a music visualization tool, inspired by Milkdrop.
+Made for a grade project at my bachelor class about Computer Graphics
+
+<!-- Screenshots -->
+
+## How to run
+
+Host requirements: podman and [mise](https://mise.jdx.dev). Everything else (gcc, SDL3, clang-format) lives in the container.
+
+Install the pinned host tools (devcontainer CLI, jq) from `mise.toml`:
+```sh
+mise install
+```
+
+Dev container (the host Wayland and PulseAudio sockets are mounted, so SDL3 windows and audio work; mise is installed inside, with its tools cached in the `mise-data-volume` volume):
+```sh
+make dev-up      # create or start the container
+make dev-shell   # bash inside it
+make dev-down    # stop it (kept for a fast restart)
+make dev-rebuild # recreate after changing devcontainer.json, personal config or Containerfile (slow, ~3 min)
+```
+
+Personal additions (extra mounts, env, `postStartCommand`) can go in `~/.config/devcontainer/personal.json` (override with `DEVCONTAINER_PERSONAL=...`). It is deep-merged into the project config, with arrays concatenated, into the gitignored `.devcontainer/local/devcontainer.json`. If the file doesn't exist, the project config is used as is.
+
+Make targets:
+| Target | What it does |
+|---|---|
+| `make dev-up` / `dev-shell` / `dev-down` / `dev-rebuild` | Dev container lifecycle (host) |
+| `make` | Debug build with ASan/UBSan → `build/debug/visualizer` |
+| `make run` | Debug build and run |
+| `make test` | Build and run `tests/test_*.c` |
+| `make ci` | Format check + `-Werror` build + tests (what the pre-commit hook runs) |
+| `make release` | Optimized build → `build/release/visualizer` |
+| `make image` | Distroless runtime image `cg-visualizer` (run on the host) |
+| `make clean` | Remove `build/` |
+
+Pre-commit CI, activated once per clone with `git config core.hooksPath .githooks`: every commit runs `make ci` in a clean container against the **staged** files, and a failure blocks the commit.
+
+## How does it works?
+
+## References
+- <https://en.wikipedia.org/wiki/MilkDrop>
+- <https://www.geisswerks.com/milkdrop/>

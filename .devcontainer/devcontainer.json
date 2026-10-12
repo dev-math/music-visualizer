@@ -1,0 +1,46 @@
+{
+  "name": "cg-visualizer",
+  "build": {
+    "dockerfile": "../Containerfile",
+    "context": "..",
+    "target": "dev"
+  },
+  "features": {
+    "ghcr.io/devcontainers-extra/features/mise:1": {}
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "hverlin.mise-vscode"
+      ]
+    }
+  },
+  "initializeCommand": "mkdir -p .devcontainer/local && cp \"$HOME/.gitconfig\" .devcontainer/local/gitconfig && cp \"$HOME/.ssh/known_hosts\" .devcontainer/local/known_hosts",
+  "runArgs": [
+    "--userns=keep-id",
+    "--device=/dev/dri",
+    "--security-opt=label=disable"
+  ],
+  "mounts": [
+    "source=mise-data-volume,target=/mnt/mise-data,type=volume,U=true",
+    "source=${localEnv:XDG_RUNTIME_DIR}/${localEnv:WAYLAND_DISPLAY},target=/tmp/xdg/${localEnv:WAYLAND_DISPLAY},type=bind",
+    "source=${localEnv:XDG_RUNTIME_DIR}/pulse/native,target=/tmp/xdg/pulse/native,type=bind",
+    "source=${localEnv:SSH_AUTH_SOCK},target=/ssh-agent,type=bind",
+    "source=${localWorkspaceFolder}/.devcontainer/local/gitconfig,target=/home/dev/.gitconfig,type=bind",
+    "source=${localWorkspaceFolder}/.devcontainer/local/known_hosts,target=/home/dev/.ssh/known_hosts,type=bind"
+  ],
+  "containerEnv": {
+    "MISE_DATA_DIR": "/mnt/mise-data",
+    "XDG_RUNTIME_DIR": "/tmp/xdg",
+    "WAYLAND_DISPLAY": "${localEnv:WAYLAND_DISPLAY}",
+    "SDL_VIDEO_DRIVER": "wayland",
+    "SDL_AUDIO_DRIVER": "pulseaudio"
+  },
+  "remoteEnv": {
+    "PATH": "${containerEnv:PATH}:/mnt/mise-data/shims",
+    "SSH_AUTH_SOCK": "/ssh-agent"
+  },
+  "postCreateCommand": "mise trust --yes",
+  "remoteUser": "dev",
+  "updateRemoteUserUID": false
+}
