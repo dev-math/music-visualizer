@@ -32,7 +32,7 @@ typedef struct {
     Point expected[TEST_WIDTH];
 } exactLineTestCases;
 
-static int check_draws_exact_pixels(const exactLineTestCases *tc) {
+static int should_draw_exact_pixels(const exactLineTestCases *tc) {
     Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
     draw_line(fb, tc->from, tc->to, RED);
@@ -100,7 +100,7 @@ static int check_line_shape_properties(const Framebuffer *fb,
     return CHECK_RESULT();
 }
 
-static int check_line_shape(const lineShapeTestCases *tc) {
+static int should_draw_line_shape(const lineShapeTestCases *tc) {
     Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
     draw_line(fb, tc->from, tc->to, RED);
@@ -110,7 +110,7 @@ static int check_line_shape(const lineShapeTestCases *tc) {
 }
 
 // A zero-length line (both endpoints equal) is a caller bug: draw_line asserts.
-static int check_rejects_zero_length_line(void) {
+static int should_reject_zero_length_line(void) {
     Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
     Point point = {3, 4, 0};
@@ -177,7 +177,7 @@ int main(void) {
           {14, 0, 0},
           {15, 0, 0}}},
     };
-    CHECK_EACH_CASE(exact_cases, check_draws_exact_pixels);
+    CHECK_EACH_CASE(exact_cases, should_draw_exact_pixels);
 
     static const lineShapeTestCases shape_cases[] = {
         {"shallow down-right", {0, 0, 0}, {10, 3, 0}},
@@ -192,9 +192,9 @@ int main(void) {
         {"one step off horizontal", {0, 6, 0}, {15, 7, 0}},
         {"one step off vertical", {8, 0, 0}, {9, 11, 0}},
     };
-    CHECK_EACH_CASE(shape_cases, check_line_shape);
+    CHECK_EACH_CASE(shape_cases, should_draw_line_shape);
 
-    (void)check_rejects_zero_length_line();
+    (void)should_reject_zero_length_line();
 
     return CHECK_RESULT();
 }

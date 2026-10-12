@@ -18,7 +18,7 @@ static int check_all_pixels_black(const Framebuffer *fb) {
     return CHECK_RESULT();
 }
 
-static int check_creates_black_framebuffer(const sizesTestCases *tc) {
+static int should_create_black_framebuffer(const sizesTestCases *tc) {
     Framebuffer *fb = framebuffer_create(tc->width, tc->height);
     CHECK_AND_FAIL(fb != NULL);
     CHECK(fb->width == tc->width);
@@ -28,7 +28,7 @@ static int check_creates_black_framebuffer(const sizesTestCases *tc) {
     return CHECK_RESULT();
 }
 
-static int check_rejects_size(const sizesTestCases *tc) {
+static int should_reject_size(const sizesTestCases *tc) {
     Framebuffer *fb = framebuffer_create(tc->width, tc->height);
     CHECK(fb == NULL);
     if (fb != NULL)
@@ -56,7 +56,7 @@ static int count_pixels_with_color(const Framebuffer *fb, Color color) {
     return count;
 }
 
-static int check_put_pixel_color(const putPixelTestCases *tc) {
+static int should_put_pixel_color(const putPixelTestCases *tc) {
     Framebuffer *fb = framebuffer_create(1024, 768);
     CHECK_AND_FAIL(fb != NULL);
     framebuffer_put_pixel(fb, tc->x, tc->y, tc->color);
@@ -74,7 +74,7 @@ typedef struct {
     int second_y;
 } distinctPixelsTestCases;
 
-static int check_distinct_pixels(const distinctPixelsTestCases *tc) {
+static int should_keep_distinct_pixels(const distinctPixelsTestCases *tc) {
     Framebuffer *fb = framebuffer_create(1024, 768);
     CHECK_AND_FAIL(fb != NULL);
     framebuffer_put_pixel(fb, tc->first_x, tc->first_y, RED);
@@ -85,7 +85,7 @@ static int check_distinct_pixels(const distinctPixelsTestCases *tc) {
     return CHECK_RESULT();
 }
 
-static int check_put_pixel_aborts_outside(const putPixelTestCases *tc) {
+static int should_abort_put_pixel_outside(const putPixelTestCases *tc) {
     Framebuffer *fb = framebuffer_create(1024, 768);
     CHECK_AND_FAIL(fb != NULL);
     CHECK_ABORTS(framebuffer_put_pixel(fb, tc->x, tc->y, tc->color));
@@ -93,7 +93,7 @@ static int check_put_pixel_aborts_outside(const putPixelTestCases *tc) {
     return CHECK_RESULT();
 }
 
-static int check_put_pixel_overwrites(void) {
+static int should_overwrite_put_pixel(void) {
     Framebuffer *fb = framebuffer_create(1024, 768);
     CHECK_AND_FAIL(fb != NULL);
     framebuffer_put_pixel(fb, 10, 20, RED);
@@ -115,7 +115,7 @@ int main(void) {
         {"65536x65536 overflows int", 65536, 65536},
         {"46341x46341 just over INT_MAX pixels", 46341, 46341},
     };
-    CHECK_EACH_CASE(invalid_sizes, check_rejects_size);
+    CHECK_EACH_CASE(invalid_sizes, should_reject_size);
 
     static const sizesTestCases valid_sizes[] = {
         {"typical 1024x768", 1024, 768},
@@ -123,7 +123,7 @@ int main(void) {
         {"single row", 640, 1},
         {"single column", 1, 480},
     };
-    CHECK_EACH_CASE(valid_sizes, check_creates_black_framebuffer);
+    CHECK_EACH_CASE(valid_sizes, should_create_black_framebuffer);
 
     static const putPixelTestCases paint_pixels_cases[] = {
         {"should paint the pixel 0 0 as red", 0, 0, 0xFF0000},
@@ -133,7 +133,7 @@ int main(void) {
         {"middle", 512, 384, RED},
         {"first pixel of the second row", 0, 1, GREEN},
     };
-    CHECK_EACH_CASE(paint_pixels_cases, check_put_pixel_color);
+    CHECK_EACH_CASE(paint_pixels_cases, should_put_pixel_color);
 
     static const distinctPixelsTestCases distinct_pixels_cases[] = {
         {"(1, 0) and (0, 1)", 1, 0, 0, 1},
@@ -142,7 +142,7 @@ int main(void) {
         {"(767, 0) and (0, 767)", 767, 0, 0, 767},
         {"top-left and bottom-right corners", 0, 0, 1023, 767},
     };
-    CHECK_EACH_CASE(distinct_pixels_cases, check_distinct_pixels);
+    CHECK_EACH_CASE(distinct_pixels_cases, should_keep_distinct_pixels);
 
     static const putPixelTestCases outside_cases[] = {
         {"x = -1", -1, 0, WHITE},
@@ -152,9 +152,9 @@ int main(void) {
         {"both past the end", 1024, 768, WHITE},
         {"far away", INT_MAX, INT_MAX, WHITE},
     };
-    CHECK_EACH_CASE(outside_cases, check_put_pixel_aborts_outside);
+    CHECK_EACH_CASE(outside_cases, should_abort_put_pixel_outside);
 
-    (void)check_put_pixel_overwrites();
+    (void)should_overwrite_put_pixel();
 
     return CHECK_RESULT();
 }

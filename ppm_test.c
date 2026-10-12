@@ -31,7 +31,7 @@ typedef struct {
     size_t expected_length;
 } pixelBytesTestCases;
 
-static int check_writes_bytes(const pixelBytesTestCases *tc) {
+static int should_write_bytes(const pixelBytesTestCases *tc) {
     Framebuffer *fb = framebuffer_create(tc->width, tc->height);
     CHECK_AND_FAIL(fb != NULL);
     for (int index = 0; index < tc->width * tc->height; index++) {
@@ -57,7 +57,7 @@ typedef struct {
     const char *expected_header;
 } headerTestCases;
 
-static int check_writes_header_and_size(const headerTestCases *tc) {
+static int should_write_header_and_size(const headerTestCases *tc) {
     Framebuffer *fb = framebuffer_create(tc->width, tc->height);
     CHECK_AND_FAIL(fb != NULL);
 
@@ -74,7 +74,7 @@ static int check_writes_header_and_size(const headerTestCases *tc) {
     return CHECK_RESULT();
 }
 
-static int check_reports_write_failure(void) {
+static int should_report_write_failure(void) {
     Framebuffer *fb = framebuffer_create(2, 2);
     CHECK_AND_FAIL(fb != NULL);
     char storage[64] = {0};
@@ -113,15 +113,15 @@ int main(void) {
          BYTES(
              "P6\n2 2\n255\n\xFF\x00\x00\x00\xFF\x00\x00\x00\xFF\xFF\xFF\xFF")},
     };
-    CHECK_EACH_CASE(pixel_bytes_cases, check_writes_bytes);
+    CHECK_EACH_CASE(pixel_bytes_cases, should_write_bytes);
 
     static const headerTestCases header_cases[] = {
         {"multi-digit width", 12, 3, "P6\n12 3\n255\n"},
         {"typical 1024x768", 1024, 768, "P6\n1024 768\n255\n"},
     };
-    CHECK_EACH_CASE(header_cases, check_writes_header_and_size);
+    CHECK_EACH_CASE(header_cases, should_write_header_and_size);
 
-    (void)check_reports_write_failure();
+    (void)should_report_write_failure();
 
     return CHECK_RESULT();
 }

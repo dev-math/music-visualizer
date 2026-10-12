@@ -26,7 +26,7 @@
  * tagged with the case name, and CHECK_AND_FAIL only ends that case.
  *
  *   static const SizeCase cases[] = {{"zero width", 0, 768}, ...};
- *   CHECK_EACH_CASE(cases, check_rejects_size);
+ *   CHECK_EACH_CASE(cases, should_reject_size);
  *
  * Death tests: CHECK_ABORTS(stmt) runs stmt in a forked child (stderr
  * silenced) and passes only if the child dies from SIGABRT, e.g. a failed
