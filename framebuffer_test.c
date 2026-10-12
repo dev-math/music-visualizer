@@ -36,14 +36,14 @@ typedef struct {
     const char *name;
     int x;
     int y;
-    uint32_t color;
+    Color color;
 } putPixelTestCases;
 
-static const uint32_t RED = 0xFF0000;
-static const uint32_t GREEN = 0x00FF00;
-static const uint32_t WHITE = 0xFFFFFF;
+static const Color RED = 0xFF0000;
+static const Color GREEN = 0x00FF00;
+static const Color WHITE = 0xFFFFFF;
 
-static int count_pixels_with_color(const Framebuffer *fb, uint32_t color) {
+static int count_pixels_with_color(const Framebuffer *fb, Color color) {
     int count = 0;
     for (int index = 0; index < fb->width * fb->height; index++) {
         if (fb->pixels[index] == color)

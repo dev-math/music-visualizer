@@ -3,7 +3,7 @@
 
 // Shifts and masks work on the value, not its memory layout, so the bytes
 // come out as R, G, B on any machine (a memcpy on x86 would give B, G, R, 0).
-static void ppm_split_color(uint32_t color, unsigned char rgb[3]) {
+static void ppm_split_color(Color color, unsigned char rgb[3]) {
     rgb[0] = (color >> 16) & 0xFF;
     rgb[1] = (color >> 8) & 0xFF;
     rgb[2] = color & 0xFF;

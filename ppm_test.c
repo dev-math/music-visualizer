@@ -26,7 +26,7 @@ typedef struct {
     const char *name;
     int width;
     int height;
-    uint32_t colors[4];
+    Color colors[4];
     const char *expected;
     size_t expected_length;
 } pixelBytesTestCases;

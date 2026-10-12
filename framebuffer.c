@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-const uint32_t BLACK = 0x000000;
+const Color BLACK = 0x000000;
 
 Framebuffer *framebuffer_create(int width, int height) {
     Framebuffer *fb = malloc(sizeof(Framebuffer));
@@ -34,7 +34,7 @@ Framebuffer *framebuffer_create(int width, int height) {
     }
 
     int pixelsNumber = width * height;
-    fb->pixels = malloc(sizeof(uint32_t) * pixelsNumber);
+    fb->pixels = malloc(sizeof(Color) * pixelsNumber);
 
     if (fb->pixels == NULL) {
         fprintf(stderr,
@@ -59,7 +59,7 @@ void framebuffer_destroy(Framebuffer *fb) {
     free(fb);
 }
 
-void framebuffer_put_pixel(Framebuffer *fb, int x, int y, uint32_t color) {
+void framebuffer_put_pixel(Framebuffer *fb, int x, int y, Color color) {
     assert(fb != NULL && fb->pixels != NULL);
     assert(x >= 0 && y >= 0 && x < fb->width && y < fb->height);
     fb->pixels[y * fb->width + x] = color;
