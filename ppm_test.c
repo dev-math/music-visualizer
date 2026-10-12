@@ -26,7 +26,7 @@ typedef struct {
     const char *name;
     int width;
     int height;
-    uint32_t colors[2];
+    uint32_t colors[4];
     const char *expected;
     size_t expected_length;
 } pixelBytesTestCases;
@@ -106,6 +106,12 @@ int main(void) {
          2,
          {0x00FF00, 0xFFFFFF},
          BYTES("P6\n1 2\n255\n\x00\xFF\x00\xFF\xFF\xFF")},
+        {"2x2 is written row by row",
+         2,
+         2,
+         {0xFF0000, 0x00FF00, 0x0000FF, 0xFFFFFF},
+         BYTES(
+             "P6\n2 2\n255\n\xFF\x00\x00\x00\xFF\x00\x00\x00\xFF\xFF\xFF\xFF")},
     };
     CHECK_EACH_CASE(pixel_bytes_cases, check_writes_bytes);
 

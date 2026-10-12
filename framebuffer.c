@@ -62,5 +62,5 @@ void framebuffer_destroy(Framebuffer *fb) {
 void framebuffer_put_pixel(Framebuffer *fb, int x, int y, uint32_t color) {
     assert(fb != NULL && fb->pixels != NULL);
     assert(x >= 0 && y >= 0 && x < fb->width && y < fb->height);
-    fb->pixels[x * fb->height + y] = color;
+    fb->pixels[y * fb->width + x] = color;
 }
