@@ -154,7 +154,7 @@ int main(void) {
     };
     CHECK_EACH_CASE(outside_cases, should_abort_put_pixel_outside);
 
-    (void)should_overwrite_put_pixel();
+    CHECK_RUN(should_overwrite_put_pixel);
 
     return CHECK_RESULT();
 }

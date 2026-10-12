@@ -59,8 +59,16 @@ endif
 
 release: $(RELEASE_BIN)
 
+# Runs every binary even after a failure, then names the ones that failed.
 test: $(TEST_BINS)
-	@for t in $(TEST_BINS); do echo "== $$t"; ./$$t || exit 1; done
+	@failed=""; \
+	for t in $(TEST_BINS); do \
+		echo; echo "##### $$t"; \
+		./$$t || failed="$$failed $$t"; \
+	done; \
+	echo; \
+	if [ -n "$$failed" ]; then echo "FAILED:$$failed"; exit 1; fi; \
+	echo "ALL TEST BINARIES PASSED"
 
 ci: format-check
 	$(MAKE) EXTRA_CFLAGS=-Werror all test

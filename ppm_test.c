@@ -121,7 +121,7 @@ int main(void) {
     };
     CHECK_EACH_CASE(header_cases, should_write_header_and_size);
 
-    (void)should_report_write_failure();
+    CHECK_RUN(should_report_write_failure);
 
     return CHECK_RESULT();
 }

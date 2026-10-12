@@ -194,7 +194,7 @@ int main(void) {
     };
     CHECK_EACH_CASE(shape_cases, should_draw_line_shape);
 
-    (void)should_reject_zero_length_line();
+    CHECK_RUN(should_reject_zero_length_line);
 
     return CHECK_RESULT();
 }
