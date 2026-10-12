@@ -60,13 +60,18 @@ endif
 release: $(RELEASE_BIN)
 
 # Runs every binary even after a failure, then names the ones that failed.
+# `make test IMAGES=1` also lets tests write debug images (PPM) to IMAGES_DIR.
+IMAGES_DIR := build/images
+
 test: $(TEST_BINS)
-	@failed=""; \
+	@$(if $(IMAGES),rm -rf $(IMAGES_DIR) && mkdir -p $(IMAGES_DIR);) \
+	failed=""; \
 	for t in $(TEST_BINS); do \
 		echo; echo "##### $$t"; \
-		./$$t || failed="$$failed $$t"; \
+		$(if $(IMAGES),CHECK_IMAGES_DIR=$(IMAGES_DIR)) ./$$t || failed="$$failed $$t"; \
 	done; \
 	echo; \
+	$(if $(IMAGES),echo "images: $(IMAGES_DIR)";) \
 	if [ -n "$$failed" ]; then echo "FAILED:$$failed"; exit 1; fi; \
 	echo "ALL TEST BINARIES PASSED"
 

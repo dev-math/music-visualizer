@@ -1,6 +1,9 @@
 #include "draw.h"
 #include "framebuffer.h"
+#include "ppm.h"
 #include "tests/check.h"
+#include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 enum { TEST_WIDTH = 16, TEST_HEIGHT = 12 };
@@ -18,6 +21,48 @@ static int count_pixels_with_color(const Framebuffer *fb, Color color) {
             count++;
     }
     return count;
+}
+
+// With CHECK_IMAGES_DIR set (make test IMAGES=1), writes fb scaled up as
+// <dir>/[FAIL-]<test>-<case>.ppm so the drawn line can be looked at.
+enum { DUMP_SCALE = 20 };
+
+static void dump_image(const Framebuffer *fb) {
+    const char *dir = getenv("CHECK_IMAGES_DIR");
+    if (dir == NULL)
+        return;
+
+    char case_name[64] = "";
+    const char *name = check_case_name != NULL ? check_case_name : "";
+    size_t length = 0;
+    for (; name[length] != '\0' && length < sizeof case_name - 1; length++)
+        case_name[length] =
+            isalnum((unsigned char)name[length]) ? name[length] : '-';
+    case_name[length] = '\0';
+
+    char path[256];
+    snprintf(path, sizeof path, "%s/%s%s-%s.ppm", dir,
+             CHECK_CASE_FAILED() ? "FAIL-" : "", check_test_name, case_name);
+
+    Framebuffer *scaled =
+        framebuffer_create(fb->width * DUMP_SCALE, fb->height * DUMP_SCALE);
+    if (scaled == NULL)
+        return;
+    for (int y = 0; y < scaled->height; y++)
+        for (int x = 0; x < scaled->width; x++)
+            framebuffer_put_pixel(
+                scaled, x, y,
+                fb->pixels[(y / DUMP_SCALE) * fb->width + x / DUMP_SCALE]);
+
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) {
+        perror(path);
+    } else {
+        int write_failed = ppm_write(scaled, file) != 0;
+        if (fclose(file) != 0 || write_failed)
+            perror(path);
+    }
+    framebuffer_destroy(scaled);
 }
 
 static int max_int(int a, int b) { return a > b ? a : b; }
@@ -44,6 +89,7 @@ static int should_draw_exact_pixels(const exactLineTestCases *tc) {
     CHECK(count_pixels_with_color(fb, BLACK) ==
           TEST_WIDTH * TEST_HEIGHT - tc->expected_count);
 
+    dump_image(fb);
     framebuffer_destroy(fb);
     return CHECK_RESULT();
 }
@@ -105,6 +151,7 @@ static int should_draw_line_shape(const lineShapeTestCases *tc) {
     CHECK_AND_FAIL(fb != NULL);
     draw_line(fb, tc->from, tc->to, RED);
     (void)check_line_shape_properties(fb, tc);
+    dump_image(fb);
     framebuffer_destroy(fb);
     return CHECK_RESULT();
 }

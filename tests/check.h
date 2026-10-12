@@ -32,7 +32,8 @@
  * Single tests: an `int test(void)` function run through CHECK_RUN(test).
  * Each test or case prints `=== RUN name [case]`, its failures indented
  * with file:line, then `--- PASS` or `--- FAIL`; the binary ends with a
- * passed/failed count.
+ * passed/failed count. CHECK_CASE_FAILED() tells whether the running test
+ * or case has failed so far (e.g. to name a debug dump).
  *
  * Death tests: CHECK_ABORTS(stmt) runs stmt in a forked child (stderr
  * silenced) and passes only if the child dies from SIGABRT, e.g. a failed
@@ -46,6 +47,7 @@ static int check_tests_run = 0;
 static int check_tests_failed = 0;
 static const char *check_test_name = NULL;
 static const char *check_case_name = NULL;
+static int check_case_failures_at_start = 0;
 
 /* Everything goes to stderr (unbuffered) so failures and status lines stay in
  * order. Colors only when stderr is a terminal. */
@@ -83,6 +85,7 @@ static inline int check_begin(const char *test, const char *case_name) {
     }
     check_test_name = test;
     check_case_name = case_name;
+    check_case_failures_at_start = check_failures;
     fprintf(stderr, "=== RUN  ");
     check_print_label();
     return check_failures;
@@ -151,6 +154,8 @@ static inline void check_record_failure(const char *macro, const char *file,
             !WIFSIGNALED(check_status) || WTERMSIG(check_status) != SIGABRT)   \
             check_record_failure("CHECK_ABORTS", __FILE__, __LINE__, #stmt);   \
     } while (0)
+
+#define CHECK_CASE_FAILED() (check_failures > check_case_failures_at_start)
 
 #define CHECK_RESULT() (check_failures == 0 ? 0 : 1)
 
