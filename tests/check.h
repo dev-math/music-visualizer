@@ -2,8 +2,11 @@
 #define CHECK_H
 
 #include <math.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 /* Minimal test harness: each *_test.c is its own binary and must end
  * main() with `return CHECK_RESULT();`. CHECK records a failure and keeps
@@ -22,6 +25,12 @@
  *
  *   static const SizeCase cases[] = {{"zero width", 0, 768}, ...};
  *   CHECK_EACH_CASE(cases, check_rejects_size);
+ *
+ * Death tests: CHECK_ABORTS(stmt) runs stmt in a forked child (stderr
+ * silenced) and passes only if the child dies from SIGABRT, e.g. a failed
+ * assert(). Needs POSIX (the Makefile builds tests with _POSIX_C_SOURCE).
+ *
+ *   CHECK_ABORTS(framebuffer_put_pixel(fb, -1, 0, color));
  */
 
 static int check_failures = 0;
@@ -59,6 +68,22 @@ static inline void check_record_failure(const char *macro, const char *file,
             (void)run(&(cases)[check_i]);                                      \
         }                                                                      \
         check_case_name = NULL;                                                \
+    } while (0)
+
+#define CHECK_ABORTS(stmt)                                                     \
+    do {                                                                       \
+        fflush(NULL);                                                          \
+        pid_t check_pid = fork();                                              \
+        if (check_pid == 0) {                                                  \
+            if (freopen("/dev/null", "w", stderr) == NULL)                     \
+                _exit(2);                                                      \
+            stmt;                                                              \
+            _exit(0);                                                          \
+        }                                                                      \
+        int check_status = 0;                                                  \
+        if (check_pid < 0 || waitpid(check_pid, &check_status, 0) < 0 ||       \
+            !WIFSIGNALED(check_status) || WTERMSIG(check_status) != SIGABRT)   \
+            check_record_failure("CHECK_ABORTS", __FILE__, __LINE__, #stmt);   \
     } while (0)
 
 #define CHECK_RESULT() (check_failures == 0 ? 0 : 1)

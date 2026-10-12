@@ -86,9 +86,10 @@ $(RELEASE_BIN): $(APP_SRC) $(APP_HDR) | sdl3-check
 	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) $(SDL_CFLAGS) -o $@ $(APP_SRC) $(SDL_LIBS)
 
 # Tests link the non-main sources without SDL, so they run headless.
+# _POSIX_C_SOURCE exposes fork/waitpid under -std=c17 for CHECK_ABORTS.
 build/%_test: %_test.c tests/check.h $(LIB_SRC) $(APP_HDR)
 	@mkdir -p $(@D)
-	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) -I. -o $@ $< $(LIB_SRC) -lm
+	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) -D_POSIX_C_SOURCE=200809L -I. -o $@ $< $(LIB_SRC) -lm
 
 dev-up: $(DEVCONTAINER_LOCAL)
 	$(DEVCONTAINER) up $(DEVCONTAINER_ARGS)
