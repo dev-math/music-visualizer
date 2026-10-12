@@ -39,7 +39,7 @@ Make targets:
 
 Pre-commit CI, activated once per clone with `git config core.hooksPath .githooks`: every commit runs `make ci` in a clean container against the **staged** files, and a failure blocks the commit.
 
-## How does it works?
+## How does it work?
 
 ## References
 - <https://en.wikipedia.org/wiki/MilkDrop>
