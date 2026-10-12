@@ -1,5 +1,6 @@
 #include "framebuffer.h"
 #include <assert.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,8 +26,8 @@ Framebuffer *framebuffer_create(int width, int height) {
         return NULL;
     }
 
-    if (width >= INT32_MAX || height >= INT32_MAX ||
-        width * height >= INT32_MAX) {
+    // Divide instead of multiplying: width * height itself would overflow.
+    if (width >= INT32_MAX || height >= INT32_MAX || width > INT_MAX / height) {
         fprintf(stderr, "Resolution not supported, pick something smaller\n");
         free(fb);
         return NULL;

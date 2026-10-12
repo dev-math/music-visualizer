@@ -108,6 +108,8 @@ int main(void) {
         {"negative height", 1024, -1},
         {"width * height overflows int", INT_MAX, 2},
         {"both INT_MAX", INT_MAX, INT_MAX},
+        {"65536x65536 overflows int", 65536, 65536},
+        {"46341x46341 just over INT_MAX pixels", 46341, 46341},
     };
     CHECK_EACH_CASE(invalid_sizes, check_rejects_size);
 
