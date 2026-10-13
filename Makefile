@@ -18,6 +18,7 @@ FORMAT_SRC := $(wildcard *.[ch] tests/*.[ch])
 DEBUG_BIN := build/debug/visualizer
 RELEASE_BIN := build/release/visualizer
 TEST_BINS := $(TEST_SRC:%.c=build/%)
+BENCH_BINS := $(patsubst %.c,build/bench/%,$(wildcard *_benchmark_test.c))
 
 IMAGE_NAME := cg-visualizer
 
@@ -33,7 +34,7 @@ DEVCONTAINER_PERSONAL ?= $(HOME)/.config/devcontainer/personal.json
 DEVCONTAINER_LOCAL := .devcontainer/local/devcontainer.json
 DEVCONTAINER_ARGS = --workspace-folder . --override-config $(DEVCONTAINER_LOCAL) --docker-path podman
 
-.PHONY: all run watch test ci release image clean format format-check sdl3-check \
+.PHONY: all run watch test bench ci release image clean format format-check sdl3-check \
 	dev-up dev-shell dev-rebuild dev-down FORCE
 
 all: $(DEBUG_BIN)
@@ -75,6 +76,14 @@ test: $(TEST_BINS)
 	if [ -n "$$failed" ]; then echo "FAILED:$$failed"; exit 1; fi; \
 	echo "ALL TEST BINARIES PASSED"
 
+# Benchmarks are also *_test.c, so `make test` smoke-runs them (-O0 + ASan,
+# timings meaningless). `make bench` builds them like the release (-O2, NDEBUG)
+# and draws BENCH_PIXELS pixels per scenario.
+BENCH_PIXELS ?= 10000000
+
+bench: $(BENCH_BINS)
+	@for b in $(BENCH_BINS); do echo "##### $$b"; ./$$b $(BENCH_PIXELS) || exit 1; done
+
 ci: format-check
 	$(MAKE) EXTRA_CFLAGS=-Werror all test
 
@@ -108,6 +117,10 @@ $(RELEASE_BIN): $(APP_SRC) $(APP_HDR) | sdl3-check
 build/%_test: %_test.c tests/check.h $(LIB_SRC) $(APP_HDR) | format
 	@mkdir -p $(@D)
 	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) -D_POSIX_C_SOURCE=200809L -I. -o $@ $< $(LIB_SRC) -lm
+
+build/bench/%_test: %_test.c tests/check.h $(LIB_SRC) $(APP_HDR) | format
+	@mkdir -p $(@D)
+	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) -D_POSIX_C_SOURCE=200809L -I. -o $@ $< $(LIB_SRC) -lm
 
 dev-up: $(DEVCONTAINER_LOCAL)
 	$(DEVCONTAINER) up $(DEVCONTAINER_ARGS)

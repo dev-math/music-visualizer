@@ -33,6 +33,7 @@ Make targets:
 | `make run watch` | Rebuild and relaunch on `.c`/`.h` changes |
 | `make test` | Build and run every `*_test.c` (unit tests next to the code at the repo root, higher-level tests in `tests/`) |
 | `make test IMAGES=1` | Same, and the draw tests also write each case as a scaled-up image to `build/images/*.ppm` (failing cases prefixed `FAIL-`) |
+| `make bench` | Build the `*_benchmark_test.c` files like the release (`-O2`, no asserts or sanitizers) and print timings per scenario (`BENCH_PIXELS=` sets the work per scenario, default 10M pixels) |
 | `make format` | Apply clang-format (also runs automatically before `make`, `make run` and `make test`) |
 | `make ci` | Format check + `-Werror` build + tests (what the pre-commit hook runs) |
 | `make release` | Optimized build → `build/release/visualizer` |
