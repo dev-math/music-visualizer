@@ -157,16 +157,6 @@ static int should_draw_line_shape(const lineShapeTestCases *tc) {
     return CHECK_RESULT();
 }
 
-// A zero-length line (both endpoints equal) is a caller bug: draw_line asserts.
-static int should_reject_zero_length_line(void) {
-    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
-    CHECK_AND_FAIL(fb != NULL);
-    Point point = {3, 4, 0};
-    CHECK_ABORTS(draw_line(fb, point, point, RED));
-    framebuffer_destroy(fb);
-    return CHECK_RESULT();
-}
-
 // An endpoint outside the framebuffer is a caller bug: draw_line asserts
 // before drawing anything.
 static int should_abort_line_outside(const lineShapeTestCases *tc) {
@@ -214,6 +204,18 @@ int main(void) {
          {1, 1, 0},
          4,
          {{1, 1, 0}, {2, 2, 0}, {3, 3, 0}, {4, 4, 0}}},
+        // A zero-length line (both endpoints equal) draws a single point.
+        {"single point", {3, 4, 0}, {3, 4, 0}, 1, {{3, 4, 0}}},
+        {"single point at the top-left corner",
+         {0, 0, 0},
+         {0, 0, 0},
+         1,
+         {{0, 0, 0}}},
+        {"single point at the bottom-right corner",
+         {TEST_WIDTH - 1, TEST_HEIGHT - 1, 0},
+         {TEST_WIDTH - 1, TEST_HEIGHT - 1, 0},
+         1,
+         {{TEST_WIDTH - 1, TEST_HEIGHT - 1, 0}}},
         {"full first row",
          {0, 0, 0},
          {15, 0, 0},
@@ -251,8 +253,6 @@ int main(void) {
         {"one step off vertical", {8, 0, 0}, {9, 11, 0}},
     };
     CHECK_EACH_CASE(shape_cases, should_draw_line_shape);
-
-    CHECK_RUN(should_reject_zero_length_line);
 
     static const lineShapeTestCases outside_cases[] = {
         {"from x = -1", {-1, 5, 0}, {6, 5, 0}},
