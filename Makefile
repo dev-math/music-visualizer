@@ -97,11 +97,11 @@ sdl3-check:
 
 $(DEBUG_BIN): $(APP_SRC) $(APP_HDR) | sdl3-check format
 	@mkdir -p $(@D)
-	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) $(SDL_CFLAGS) -o $@ $(APP_SRC) $(SDL_LIBS)
+	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) $(SDL_CFLAGS) -o $@ $(APP_SRC) $(SDL_LIBS) -lm
 
 $(RELEASE_BIN): $(APP_SRC) $(APP_HDR) | sdl3-check
 	@mkdir -p $(@D)
-	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) $(SDL_CFLAGS) -o $@ $(APP_SRC) $(SDL_LIBS)
+	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) $(SDL_CFLAGS) -o $@ $(APP_SRC) $(SDL_LIBS) -lm
 
 # Tests link the non-main sources without SDL, so they run headless.
 # _POSIX_C_SOURCE exposes fork/waitpid under -std=c17 for CHECK_ABORTS.
