@@ -4,7 +4,7 @@
 #include <math.h>
 #include <stdlib.h>
 
-static int is_inside(const Framebuffer *fb, Point p) {
+static inline int is_inside(const Framebuffer *fb, Point p) {
     return p.x >= 0 && p.y >= 0 && p.x < fb->width && p.y < fb->height;
 }
 
