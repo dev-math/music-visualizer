@@ -13,10 +13,7 @@ void draw_line(Framebuffer *fb, Point p0, Point p1, Color color) {
     assert(is_inside(fb, p0) && is_inside(fb, p1));
 
     if (p0.x == p1.x && p1.y == p0.y) {
-        fprintf(stdout,
-                "[DEBUG] points p0(%d,%d) and p1(%d,%d) are equal, skiping "
-                "draw_line execution...\n",
-                p0.x, p0.y, p1.x, p1.y);
+        framebuffer_put_pixel(fb, p0.x, p0.y, color);
         return;
     }
 
