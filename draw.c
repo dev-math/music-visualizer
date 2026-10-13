@@ -3,7 +3,13 @@
 #include <assert.h>
 #include <stdio.h>
 
+static int is_inside(const Framebuffer *fb, Point p) {
+    return p.x >= 0 && p.y >= 0 && p.x < fb->width && p.y < fb->height;
+}
+
 void draw_line(Framebuffer *fb, Point p0, Point p1, Color color) {
+    assert(is_inside(fb, p0) && is_inside(fb, p1));
+
     if (p0.x == p1.x && p1.y == p0.y) {
         fprintf(stdout,
                 "[DEBUG] points p0(%d,%d) and p1(%d,%d) are equal, skiping "

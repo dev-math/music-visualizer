@@ -3,6 +3,7 @@
 #include "ppm.h"
 #include "tests/check.h"
 #include <ctype.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -166,6 +167,16 @@ static int should_reject_zero_length_line(void) {
     return CHECK_RESULT();
 }
 
+// An endpoint outside the framebuffer is a caller bug: draw_line asserts
+// before drawing anything.
+static int should_abort_line_outside(const lineShapeTestCases *tc) {
+    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+    CHECK_ABORTS(draw_line(fb, tc->from, tc->to, RED));
+    framebuffer_destroy(fb);
+    return CHECK_RESULT();
+}
+
 int main(void) {
     static const exactLineTestCases exact_cases[] = {
         {"horizontal left to right",
@@ -242,6 +253,18 @@ int main(void) {
     CHECK_EACH_CASE(shape_cases, should_draw_line_shape);
 
     CHECK_RUN(should_reject_zero_length_line);
+
+    static const lineShapeTestCases outside_cases[] = {
+        {"from x = -1", {-1, 5, 0}, {6, 5, 0}},
+        {"from y = -1", {3, -1, 0}, {3, 8, 0}},
+        {"from x = width", {TEST_WIDTH, 5, 0}, {6, 5, 0}},
+        {"from y = height", {3, TEST_HEIGHT, 0}, {3, 8, 0}},
+        {"to x = -1", {6, 5, 0}, {-1, 5, 0}},
+        {"to y = height", {3, 8, 0}, {3, TEST_HEIGHT, 0}},
+        {"both outside, crossing the screen", {-5, 3, 0}, {20, 3, 0}},
+        {"both far away", {INT_MIN, INT_MIN, 0}, {INT_MAX, INT_MAX, 0}},
+    };
+    CHECK_EACH_CASE(outside_cases, should_abort_line_outside);
 
     return CHECK_RESULT();
 }
