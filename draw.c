@@ -2,7 +2,6 @@
 #include "framebuffer.h"
 #include <assert.h>
 #include <math.h>
-#include <stdio.h>
 #include <stdlib.h>
 
 static int is_inside(const Framebuffer *fb, Point p) {
