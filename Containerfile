@@ -5,12 +5,14 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential \
         ca-certificates \
+        curl \
         clang-format \
         gdb \
         git \
         libsdl3-dev \
         openssh-client \
         pkg-config \
+        uftrace \
     && rm -rf /var/lib/apt/lists/*
 
 # uid 1000 matches the host user under `podman --userns=keep-id`, so files
