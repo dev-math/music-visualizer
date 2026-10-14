@@ -28,13 +28,14 @@ JQ := mise exec -- jq
 # Naming the tool makes mise install it if missing, so a mise.toml bump
 # applies in a running container without recreating it.
 WATCHEXEC := mise exec watchexec -- watchexec
+INFERNO := mise exec cargo:inferno -- inferno-flamegraph
 # Personal additions (mounts, env, lifecycle commands) merged into the
 # project config; lives outside the repo and is optional.
 DEVCONTAINER_PERSONAL ?= $(HOME)/.config/devcontainer/personal.json
 DEVCONTAINER_LOCAL := .devcontainer/local/devcontainer.json
 DEVCONTAINER_ARGS = --workspace-folder . --override-config $(DEVCONTAINER_LOCAL) --docker-path podman
 
-.PHONY: all run watch test bench ci release image clean format format-check sdl3-check \
+.PHONY: all run watch test bench flamegraph ci release image clean format format-check sdl3-check \
 	dev-up dev-shell dev-rebuild dev-down FORCE
 
 all: $(DEBUG_BIN)
@@ -84,6 +85,17 @@ BENCH_PIXELS ?= 10000000
 bench: $(BENCH_BINS)
 	@for b in $(BENCH_BINS); do echo "##### $$b"; ./$$b $(BENCH_PIXELS) || exit 1; done
 
+# `make flamegraph` records the benchmarks with uftrace (built with -pg, so
+# every call of our functions is traced) and renders build/flame/<name>.svg
+# with inferno; open it in a browser (click to zoom, ctrl+f to search). Tracing
+# costs much more per call than tiny functions like put_pixel take, so their
+# share is inflated: use it to see where calls go, and make bench for timing.
+FLAME_PIXELS ?= 20000
+FLAME_SVGS := $(BENCH_BINS:build/bench/%=build/flame/%.svg)
+
+flamegraph: $(FLAME_SVGS)
+	@printf 'flame graph: %s\n' $(FLAME_SVGS)
+
 ci: format-check
 	$(MAKE) EXTRA_CFLAGS=-Werror all test
 
@@ -121,6 +133,20 @@ build/%_test: %_test.c tests/check.h $(LIB_SRC) $(APP_HDR) | format
 build/bench/%_test: %_test.c tests/check.h $(LIB_SRC) $(APP_HDR) | format
 	@mkdir -p $(@D)
 	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) -D_POSIX_C_SOURCE=200809L -I. -o $@ $< $(LIB_SRC) -lm
+
+build/flame/%_test: %_test.c tests/check.h $(LIB_SRC) $(APP_HDR) | format
+	@mkdir -p $(@D)
+	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) -pg -fno-omit-frame-pointer -fno-inline-functions-called-once -g -D_POSIX_C_SOURCE=200809L -I. -o $@ $< $(LIB_SRC) -lm
+
+# Re-recorded on every run (FORCE), so FLAME_PIXELS changes take effect.
+# PRECIOUS keeps make from deleting the -pg binary as an intermediate file.
+.PRECIOUS: build/flame/%_test
+build/flame/%.svg: build/flame/% FORCE
+	@command -v uftrace >/dev/null || { echo "error: uftrace not found (rebuild the dev container: make dev-rebuild)" >&2; exit 1; }
+	rm -rf $<.uftrace
+	uftrace record --data $<.uftrace $< $(FLAME_PIXELS)
+	uftrace dump --data $<.uftrace --flame-graph > $<.folded
+	$(INFERNO) --title "$* ($(FLAME_PIXELS) pixels per scenario)" $<.folded > $@
 
 dev-up: $(DEVCONTAINER_LOCAL)
 	$(DEVCONTAINER) up $(DEVCONTAINER_ARGS)
