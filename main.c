@@ -6,12 +6,16 @@
 #include <SDL3/SDL_pixels.h>
 #include <SDL3/SDL_render.h>
 #include <SDL3/SDL_video.h>
+#include <bits/time.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 static const int WIDTH = 1024;
 static const int HEIGHT = 768;
+static const int FPS = 30;
+static const double MS_PER_UPDATE = 1000.0 / FPS;
 
 typedef struct {
     Framebuffer *fb;
@@ -50,6 +54,14 @@ int Presenter_StartSDL(State *s) {
     return 0;
 }
 
+typedef struct timespec timespec;
+
+timespec GetCurrentTime() {
+    timespec current;
+    clock_gettime(CLOCK_MONOTONIC, &current);
+    return current;
+}
+
 void Presenter_Render(State s) {
     SDL_UpdateTexture(texture, NULL, s.fb->pixels,
                       s.fb->width * sizeof(__typeof__(*s.fb->pixels)));
@@ -78,23 +90,34 @@ int main(void) {
         return sdl_init_error;
     }
 
-    bool quit = false;
-    /* double current_time =  */
+    bool running = false;
 
     Point p0 = {0, 0, 0};
     Point p1 = {1023, 766, 0};
     Color green = 0x0000FF00;
     draw_line(fb, p0, p1, green);
 
-    while (!quit) {
+    timespec previous = GetCurrentTime();
+    double lag = 0.0;
+
+    while (!running) {
+        timespec current = GetCurrentTime();
+        double elapsed = (current.tv_sec - previous.tv_sec) +
+                         (current.tv_nsec - previous.tv_nsec) / 1e9;
+        lag += elapsed;
+        previous = current;
+
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_EVENT_QUIT) {
-                quit = true;
+                running = true;
             }
         }
 
-        /* update(); */
+        while (lag >= MS_PER_UPDATE) {
+            /* update(); */
+            lag -= MS_PER_UPDATE;
+        }
 
         Presenter_Render(state);
     }
