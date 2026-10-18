@@ -3,7 +3,7 @@
   "build": {
     "dockerfile": "../Containerfile",
     "context": "..",
-    "target": "dev"
+    "target": "devcontainer"
   },
   "features": {
     "ghcr.io/devcontainers-extra/features/mise:1": {}

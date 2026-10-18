@@ -23,6 +23,15 @@ RUN useradd --create-home --uid 1000 --shell /bin/bash dev \
 USER dev
 WORKDIR /work
 
+# devcontainer: dev plus editor tooling (clangd for host editors attaching to
+# the container); CI and the release build stay on the leaner dev stage.
+FROM dev AS devcontainer
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends clangd \
+    && rm -rf /var/lib/apt/lists/*
+USER dev
+
 # build: release binary plus its shared-library closure in /tmp/rootfs.
 FROM dev AS build
 COPY --chown=dev:dev . /work
