@@ -9,6 +9,7 @@
 #include <bits/time.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -100,6 +101,12 @@ int main(void) {
     timespec previous = GetCurrentTime();
     double lag = 0.0;
 
+    // VISUALIZER_FRAMES=N quits after N frames, so tests can run the app
+    // headless (see tests/app_smoke_test.c); unset or 0 runs until closed.
+    const char *frames_env = getenv("VISUALIZER_FRAMES");
+    long max_frames = frames_env != NULL ? strtol(frames_env, NULL, 10) : 0;
+    long frame = 0;
+
     while (!running) {
         timespec current = GetCurrentTime();
         double elapsed = (current.tv_sec - previous.tv_sec) +
@@ -120,6 +127,11 @@ int main(void) {
         }
 
         Presenter_Render(state);
+
+        frame++;
+        if (max_frames > 0 && frame >= max_frames) {
+            running = true;
+        }
     }
 
     Presenter_Cleanup();

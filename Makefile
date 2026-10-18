@@ -130,6 +130,9 @@ build/%_test: %_test.c tests/check.h $(LIB_SRC) $(APP_HDR) | format
 	@mkdir -p $(@D)
 	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) -D_POSIX_C_SOURCE=200809L -I. -o $@ $< $(LIB_SRC) -lm
 
+# The smoke test runs the app binary itself, so it has to be built first.
+build/tests/app_smoke_test: $(DEBUG_BIN)
+
 build/bench/%_test: %_test.c tests/check.h $(LIB_SRC) $(APP_HDR) | format
 	@mkdir -p $(@D)
 	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) -D_POSIX_C_SOURCE=200809L -I. -o $@ $< $(LIB_SRC) -lm
