@@ -167,6 +167,79 @@ static int should_abort_line_outside(const lineShapeTestCases *tc) {
     return CHECK_RESULT();
 }
 
+// Triangle outlines with only one right answer: the three edges are
+// horizontal, vertical or 45° lines, so every pixel is fixed.
+typedef struct {
+    const char *name;
+    Point p0, p1, p2;
+    int expected_count;
+    Point expected[3 * TEST_WIDTH];
+} exactPerimeterTestCases;
+
+static int should_draw_exact_perimeter(const exactPerimeterTestCases *tc) {
+    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+    Draw_TrianglePerimeter(fb, tc->p0, tc->p1, tc->p2, RED);
+
+    for (int i = 0; i < tc->expected_count; i++) {
+        CHECK(pixel_at(fb, tc->expected[i].x, tc->expected[i].y) == RED);
+    }
+    CHECK(count_pixels_with_color(fb, RED) == tc->expected_count);
+    CHECK(count_pixels_with_color(fb, BLACK) ==
+          TEST_WIDTH * TEST_HEIGHT - tc->expected_count);
+
+    dump_image(fb);
+    framebuffer_destroy(fb);
+    return CHECK_RESULT();
+}
+
+typedef struct {
+    const char *name;
+    Point p0, p1, p2;
+} triangleTestCases;
+
+// Nothing outside the box spanned by the three vertices. Its CHECK_AND_FAIL
+// returns from here only, so the caller still frees fb.
+static int check_inside_bounding_box(const Framebuffer *fb,
+                                     const triangleTestCases *tc) {
+    int min_x = min_int(tc->p0.x, min_int(tc->p1.x, tc->p2.x));
+    int max_x = max_int(tc->p0.x, max_int(tc->p1.x, tc->p2.x));
+    int min_y = min_int(tc->p0.y, min_int(tc->p1.y, tc->p2.y));
+    int max_y = max_int(tc->p0.y, max_int(tc->p1.y, tc->p2.y));
+    for (int y = 0; y < TEST_HEIGHT; y++) {
+        for (int x = 0; x < TEST_WIDTH; x++) {
+            int inside = x >= min_x && x <= max_x && y >= min_y && y <= max_y;
+            CHECK_AND_FAIL(inside || pixel_at(fb, x, y) == BLACK);
+        }
+    }
+    return CHECK_RESULT();
+}
+
+// Outlines of any shape: the vertices are drawn and nothing leaks outside
+// the triangle's bounding box.
+static int should_draw_perimeter_shape(const triangleTestCases *tc) {
+    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+    Draw_TrianglePerimeter(fb, tc->p0, tc->p1, tc->p2, RED);
+
+    CHECK(pixel_at(fb, tc->p0.x, tc->p0.y) == RED);
+    CHECK(pixel_at(fb, tc->p1.x, tc->p1.y) == RED);
+    CHECK(pixel_at(fb, tc->p2.x, tc->p2.y) == RED);
+    (void)check_inside_bounding_box(fb, tc);
+
+    dump_image(fb);
+    framebuffer_destroy(fb);
+    return CHECK_RESULT();
+}
+
+static int should_abort_perimeter_outside(const triangleTestCases *tc) {
+    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+    CHECK_ABORTS(Draw_TrianglePerimeter(fb, tc->p0, tc->p1, tc->p2, RED));
+    framebuffer_destroy(fb);
+    return CHECK_RESULT();
+}
+
 int main(void) {
     static const exactLineTestCases exact_cases[] = {
         {"horizontal left to right",
@@ -265,6 +338,74 @@ int main(void) {
         {"both far away", {INT_MIN, INT_MIN, 0}, {INT_MAX, INT_MAX, 0}},
     };
     CHECK_EACH_CASE(outside_cases, should_abort_line_outside);
+
+    static const exactPerimeterTestCases exact_perimeter_cases[] = {
+        // Legs along row 2 and column 2, hypotenuse at 45°; the three corners
+        // are shared by two edges each, so 7 + 7 + 7 - 3 pixels.
+        {"right angle at the top-left",
+         {2, 2, 0},
+         {8, 2, 0},
+         {2, 8, 0},
+         18,
+         {{2, 2, 0},
+          {3, 2, 0},
+          {4, 2, 0},
+          {5, 2, 0},
+          {6, 2, 0},
+          {7, 2, 0},
+          {8, 2, 0},
+          {2, 3, 0},
+          {2, 4, 0},
+          {2, 5, 0},
+          {2, 6, 0},
+          {2, 7, 0},
+          {2, 8, 0},
+          {7, 3, 0},
+          {6, 4, 0},
+          {5, 5, 0},
+          {4, 6, 0},
+          {3, 7, 0}}},
+        {"all vertices on one pixel",
+         {5, 5, 0},
+         {5, 5, 0},
+         {5, 5, 0},
+         1,
+         {{5, 5, 0}}},
+        {"all vertices on one row",
+         {2, 5, 0},
+         {9, 5, 0},
+         {5, 5, 0},
+         8,
+         {{2, 5, 0},
+          {3, 5, 0},
+          {4, 5, 0},
+          {5, 5, 0},
+          {6, 5, 0},
+          {7, 5, 0},
+          {8, 5, 0},
+          {9, 5, 0}}},
+    };
+    CHECK_EACH_CASE(exact_perimeter_cases, should_draw_exact_perimeter);
+
+    static const triangleTestCases perimeter_shape_cases[] = {
+        {"obtuse", {0, 0, 0}, {15, 4, 0}, {4, 11, 0}},
+        {"thin", {1, 2, 0}, {14, 9, 0}, {2, 5, 0}},
+        {"filling the framebuffer",
+         {0, 0, 0},
+         {TEST_WIDTH - 1, 0, 0},
+         {0, TEST_HEIGHT - 1, 0}},
+    };
+    CHECK_EACH_CASE(perimeter_shape_cases, should_draw_perimeter_shape);
+
+    static const triangleTestCases triangle_outside_cases[] = {
+        {"first vertex at x = -1", {-1, 0, 0}, {5, 0, 0}, {0, 5, 0}},
+        {"second vertex at y = height",
+         {0, 0, 0},
+         {5, TEST_HEIGHT, 0},
+         {0, 5, 0}},
+        {"third vertex at x = width", {0, 0, 0}, {5, 0, 0}, {TEST_WIDTH, 5, 0}},
+    };
+    CHECK_EACH_CASE(triangle_outside_cases, should_abort_perimeter_outside);
 
     return CHECK_RESULT();
 }
