@@ -13,5 +13,7 @@ typedef Vector3 Point;
 // endpoint outside is a caller bug and asserts. Off-screen geometry has to be
 // clipped before it gets here.
 void draw_line(Framebuffer *fb, Point p0, Point p1, Color color);
+void Draw_TrianglePerimeter(Framebuffer *fb, Point p0, Point p1, Point p2,
+                            Color color);
 
 #endif

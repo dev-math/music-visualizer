@@ -33,3 +33,12 @@ void draw_line(Framebuffer *fb, Point p0, Point p1, Color color) {
         }
     }
 }
+
+void Draw_TrianglePerimeter(Framebuffer *fb, Point p0, Point p1, Point p2,
+                            Color color) {
+    assert(is_inside(fb, p0) && is_inside(fb, p1) && is_inside(fb, p2));
+
+    draw_line(fb, p0, p1, color);
+    draw_line(fb, p1, p2, color);
+    draw_line(fb, p0, p2, color);
+}
