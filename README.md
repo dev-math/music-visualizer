@@ -52,7 +52,11 @@ The canvas representation start at (0,0) at goes to top-left to bottom-right (x,
 
 2. **PPM output**: saves a framebuffer as a `.ppm` image file, to inspect a frame without a window.
 
-Planned next: an SDL3 window that shows the framebuffer every frame, then line and triangle rasterization, a 3D pipeline, audio analysis and Milkdrop-style feedback effects (see [docs/project-plan.md](docs/project-plan.md)).
+3. **Line drawing**: `draw_line` draws a straight line between two pixels with Bresenham's algorithm, stepping one pixel at a time along the longer axis using only integers.
+
+4. **Window**: `main.c` is the only code that talks to SDL3. Every frame it copies the framebuffer into an SDL texture and shows it in a resizable window, scaled with letterboxing so the image keeps its aspect ratio.
+
+Planned next: triangle rasterization, a 3D pipeline, audio analysis and Milkdrop-style feedback effects (see [docs/project-plan.md](docs/project-plan.md)).
 
 ## References
 - <https://en.wikipedia.org/wiki/MilkDrop>
