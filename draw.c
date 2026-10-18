@@ -7,6 +7,7 @@ static inline int is_inside(const Framebuffer *fb, Point p) {
     return p.x >= 0 && p.y >= 0 && p.x < fb->width && p.y < fb->height;
 }
 
+/* bresenham's line algorithm */
 void draw_line(Framebuffer *fb, Point p0, Point p1, Color color) {
     assert(is_inside(fb, p0) && is_inside(fb, p1));
 
