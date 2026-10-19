@@ -19,20 +19,20 @@ static int check_all_pixels_black(const Framebuffer *fb) {
 }
 
 static int should_create_black_framebuffer(const sizesTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(tc->width, tc->height);
+    Framebuffer *fb = Framebuffer_Create(tc->width, tc->height);
     CHECK_AND_FAIL(fb != NULL);
     CHECK(fb->width == tc->width);
     CHECK(fb->height == tc->height);
     (void)check_all_pixels_black(fb);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
 static int should_reject_size(const sizesTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(tc->width, tc->height);
+    Framebuffer *fb = Framebuffer_Create(tc->width, tc->height);
     CHECK(fb == NULL);
     if (fb != NULL)
-        framebuffer_destroy(fb);
+        Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
@@ -57,12 +57,12 @@ static int count_pixels_with_color(const Framebuffer *fb, Color color) {
 }
 
 static int should_put_pixel_color(const putPixelTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(1024, 768);
+    Framebuffer *fb = Framebuffer_Create(1024, 768);
     CHECK_AND_FAIL(fb != NULL);
-    framebuffer_put_pixel(fb, tc->x, tc->y, tc->color);
+    Framebuffer_PutPixel(fb, tc->x, tc->y, tc->color);
     CHECK(count_pixels_with_color(fb, tc->color) == 1);
     CHECK(count_pixels_with_color(fb, BLACK) == 1024 * 768 - 1);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
@@ -75,32 +75,32 @@ typedef struct {
 } distinctPixelsTestCases;
 
 static int should_keep_distinct_pixels(const distinctPixelsTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(1024, 768);
+    Framebuffer *fb = Framebuffer_Create(1024, 768);
     CHECK_AND_FAIL(fb != NULL);
-    framebuffer_put_pixel(fb, tc->first_x, tc->first_y, RED);
-    framebuffer_put_pixel(fb, tc->second_x, tc->second_y, GREEN);
+    Framebuffer_PutPixel(fb, tc->first_x, tc->first_y, RED);
+    Framebuffer_PutPixel(fb, tc->second_x, tc->second_y, GREEN);
     CHECK(count_pixels_with_color(fb, RED) == 1);
     CHECK(count_pixels_with_color(fb, GREEN) == 1);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
 static int should_abort_put_pixel_outside(const putPixelTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(1024, 768);
+    Framebuffer *fb = Framebuffer_Create(1024, 768);
     CHECK_AND_FAIL(fb != NULL);
-    CHECK_ABORTS(framebuffer_put_pixel(fb, tc->x, tc->y, tc->color));
-    framebuffer_destroy(fb);
+    CHECK_ABORTS(Framebuffer_PutPixel(fb, tc->x, tc->y, tc->color));
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
 static int should_overwrite_put_pixel(void) {
-    Framebuffer *fb = framebuffer_create(1024, 768);
+    Framebuffer *fb = Framebuffer_Create(1024, 768);
     CHECK_AND_FAIL(fb != NULL);
-    framebuffer_put_pixel(fb, 10, 20, RED);
-    framebuffer_put_pixel(fb, 10, 20, GREEN);
+    Framebuffer_PutPixel(fb, 10, 20, RED);
+    Framebuffer_PutPixel(fb, 10, 20, GREEN);
     CHECK(count_pixels_with_color(fb, RED) == 0);
     CHECK(count_pixels_with_color(fb, GREEN) == 1);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 

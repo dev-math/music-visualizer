@@ -7,7 +7,7 @@
 
 const Color BLACK = 0x000000;
 
-Framebuffer *framebuffer_create(int width, int height) {
+Framebuffer *Framebuffer_Create(int width, int height) {
     Framebuffer *fb = malloc(sizeof(Framebuffer));
     if (fb == NULL) {
         fprintf(stderr,
@@ -54,12 +54,12 @@ Framebuffer *framebuffer_create(int width, int height) {
     return fb;
 }
 
-void framebuffer_destroy(Framebuffer *fb) {
+void Framebuffer_Destroy(Framebuffer *fb) {
     free(fb->pixels);
     free(fb);
 }
 
-void framebuffer_put_pixel(Framebuffer *fb, int x, int y, Color color) {
+void Framebuffer_PutPixel(Framebuffer *fb, int x, int y, Color color) {
     assert(fb != NULL && fb->pixels != NULL);
     assert(x >= 0 && y >= 0 && x < fb->width && y < fb->height);
     fb->pixels[y * fb->width + x] = color;

@@ -16,8 +16,8 @@ struct Framebuffer {
     Color *pixels;
 };
 
-Framebuffer *framebuffer_create(int width, int height);
-void framebuffer_destroy(Framebuffer *fb);
-void framebuffer_put_pixel(Framebuffer *fb, int x, int y, Color color);
+Framebuffer *Framebuffer_Create(int width, int height);
+void Framebuffer_Destroy(Framebuffer *fb);
+void Framebuffer_PutPixel(Framebuffer *fb, int x, int y, Color color);
 
 #endif

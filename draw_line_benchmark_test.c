@@ -41,7 +41,7 @@ static long segment_pixels(Segment s) {
 }
 
 static int should_draw_fast(const benchmarkCases *tc) {
-    Framebuffer *fb = framebuffer_create(BENCH_WIDTH, BENCH_HEIGHT);
+    Framebuffer *fb = Framebuffer_Create(BENCH_WIDTH, BENCH_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
 
     long pixels_per_pass = 0;
@@ -74,7 +74,7 @@ static int should_draw_fast(const benchmarkCases *tc) {
             lines, pixels, best_ns / lines, best_ns / pixels,
             pixels / best_ns * 1e3);
 
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 

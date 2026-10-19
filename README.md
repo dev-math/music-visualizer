@@ -47,7 +47,7 @@ Pre-commit CI, activated once per clone with `git config core.hooksPath .githook
 
 The visualizer draws every frame itself, pixel by pixel, without OpenGL.
 
-1. **Framebuffer**: represent our canvas, the image being drawn, a flat array of `width × height` 32-bit colors in row-major order. Drawing code writes pixels into it with `framebuffer_put_pixel`.
+1. **Framebuffer**: represent our canvas, the image being drawn, a flat array of `width × height` 32-bit colors in row-major order. Drawing code writes pixels into it with `Framebuffer_PutPixel`.
 The canvas representation start at (0,0) at goes to top-left to bottom-right (x,y).
 
 2. **PPM output**: saves a framebuffer as a `.ppm` image file, to inspect a frame without a window.

@@ -39,7 +39,7 @@
  * silenced) and passes only if the child dies from SIGABRT, e.g. a failed
  * assert(). Needs POSIX (the Makefile builds tests with _POSIX_C_SOURCE).
  *
- *   CHECK_ABORTS(framebuffer_put_pixel(fb, -1, 0, color));
+ *   CHECK_ABORTS(Framebuffer_PutPixel(fb, -1, 0, color));
  */
 
 static int check_failures = 0;

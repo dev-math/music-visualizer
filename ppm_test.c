@@ -32,11 +32,11 @@ typedef struct {
 } pixelBytesTestCases;
 
 static int should_write_bytes(const pixelBytesTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(tc->width, tc->height);
+    Framebuffer *fb = Framebuffer_Create(tc->width, tc->height);
     CHECK_AND_FAIL(fb != NULL);
     for (int index = 0; index < tc->width * tc->height; index++) {
-        framebuffer_put_pixel(fb, index % tc->width, index / tc->width,
-                              tc->colors[index]);
+        Framebuffer_PutPixel(fb, index % tc->width, index / tc->width,
+                             tc->colors[index]);
     }
 
     capturedOutput output = {0};
@@ -46,7 +46,7 @@ static int should_write_bytes(const pixelBytesTestCases *tc) {
           memcmp(output.bytes, tc->expected, output.length) == 0);
 
     free(output.bytes);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
@@ -58,7 +58,7 @@ typedef struct {
 } headerTestCases;
 
 static int should_write_header_and_size(const headerTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(tc->width, tc->height);
+    Framebuffer *fb = Framebuffer_Create(tc->width, tc->height);
     CHECK_AND_FAIL(fb != NULL);
 
     capturedOutput output = {0};
@@ -70,12 +70,12 @@ static int should_write_header_and_size(const headerTestCases *tc) {
           memcmp(output.bytes, tc->expected_header, header_length) == 0);
 
     free(output.bytes);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
 static int should_report_write_failure(void) {
-    Framebuffer *fb = framebuffer_create(2, 2);
+    Framebuffer *fb = Framebuffer_Create(2, 2);
     CHECK_AND_FAIL(fb != NULL);
     char storage[64] = {0};
     FILE *read_only = fmemopen(storage, sizeof storage, "r");
@@ -84,7 +84,7 @@ static int should_report_write_failure(void) {
     CHECK(ppm_write(fb, read_only) == -1);
 
     fclose(read_only);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 

@@ -108,11 +108,11 @@ static int run(Framebuffer *fb, const char *algorithm, FillFunction fill,
 }
 
 static int should_fill_fast(const benchmarkCases *tc) {
-    Framebuffer *fb = framebuffer_create(BENCH_WIDTH, BENCH_HEIGHT);
+    Framebuffer *fb = Framebuffer_Create(BENCH_WIDTH, BENCH_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
     for (size_t a = 0; a < sizeof ALGORITHMS / sizeof ALGORITHMS[0]; a++)
         (void)run(fb, ALGORITHMS[a].name, ALGORITHMS[a].fill, tc);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 

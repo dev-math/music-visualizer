@@ -46,12 +46,12 @@ static void dump_image(const Framebuffer *fb) {
              CHECK_CASE_FAILED() ? "FAIL-" : "", check_test_name, case_name);
 
     Framebuffer *scaled =
-        framebuffer_create(fb->width * DUMP_SCALE, fb->height * DUMP_SCALE);
+        Framebuffer_Create(fb->width * DUMP_SCALE, fb->height * DUMP_SCALE);
     if (scaled == NULL)
         return;
     for (int y = 0; y < scaled->height; y++)
         for (int x = 0; x < scaled->width; x++)
-            framebuffer_put_pixel(
+            Framebuffer_PutPixel(
                 scaled, x, y,
                 fb->pixels[(y / DUMP_SCALE) * fb->width + x / DUMP_SCALE]);
 
@@ -63,7 +63,7 @@ static void dump_image(const Framebuffer *fb) {
         if (fclose(file) != 0 || write_failed)
             perror(path);
     }
-    framebuffer_destroy(scaled);
+    Framebuffer_Destroy(scaled);
 }
 
 static int max_int(int a, int b) { return a > b ? a : b; }
@@ -79,7 +79,7 @@ typedef struct {
 } exactLineTestCases;
 
 static int should_draw_exact_pixels(const exactLineTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
     Draw_Line(fb, tc->from, tc->to, RED);
 
@@ -91,7 +91,7 @@ static int should_draw_exact_pixels(const exactLineTestCases *tc) {
           TEST_WIDTH * TEST_HEIGHT - tc->expected_count);
 
     dump_image(fb);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
@@ -148,22 +148,22 @@ static int check_line_shape_properties(const Framebuffer *fb,
 }
 
 static int should_draw_line_shape(const lineShapeTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
     Draw_Line(fb, tc->from, tc->to, RED);
     (void)check_line_shape_properties(fb, tc);
     dump_image(fb);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
 // An endpoint outside the framebuffer is a caller bug: Draw_Line asserts
 // before drawing anything.
 static int should_abort_line_outside(const lineShapeTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
     CHECK_ABORTS(Draw_Line(fb, tc->from, tc->to, RED));
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
@@ -177,7 +177,7 @@ typedef struct {
 } exactPerimeterTestCases;
 
 static int should_draw_exact_perimeter(const exactPerimeterTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
     Draw_TrianglePerimeter(fb, tc->p0, tc->p1, tc->p2, RED);
 
@@ -189,7 +189,7 @@ static int should_draw_exact_perimeter(const exactPerimeterTestCases *tc) {
           TEST_WIDTH * TEST_HEIGHT - tc->expected_count);
 
     dump_image(fb);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
@@ -218,7 +218,7 @@ static int check_inside_bounding_box(const Framebuffer *fb,
 // Outlines of any shape: the vertices are drawn and nothing leaks outside
 // the triangle's bounding box.
 static int should_draw_perimeter_shape(const triangleTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
     Draw_TrianglePerimeter(fb, tc->p0, tc->p1, tc->p2, RED);
 
@@ -228,15 +228,15 @@ static int should_draw_perimeter_shape(const triangleTestCases *tc) {
     (void)check_inside_bounding_box(fb, tc);
 
     dump_image(fb);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
 static int should_abort_perimeter_outside(const triangleTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
     CHECK_ABORTS(Draw_TrianglePerimeter(fb, tc->p0, tc->p1, tc->p2, RED));
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
@@ -256,7 +256,7 @@ typedef struct {
 } filledTriangleTestCases;
 
 static int should_fill_triangle(const filledTriangleTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
     Draw_FilledTriangle(fb, tc->p0, tc->p1, tc->p2, RED);
 
@@ -271,7 +271,7 @@ static int should_fill_triangle(const filledTriangleTestCases *tc) {
     (void)check_inside_bounding_box(fb, &box);
 
     dump_image(fb);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
@@ -283,13 +283,13 @@ should_fill_same_pixels_in_any_vertex_order(const triangleTestCases *tc) {
     static const int orders[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2},
                                      {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
 
-    Framebuffer *reference = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
-    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *reference = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
     if (reference == NULL || fb == NULL) {
         if (reference != NULL)
-            framebuffer_destroy(reference);
+            Framebuffer_Destroy(reference);
         if (fb != NULL)
-            framebuffer_destroy(fb);
+            Framebuffer_Destroy(fb);
         CHECK_AND_FAIL(reference != NULL && fb != NULL);
     }
     Draw_FilledTriangle(reference, v[0], v[1], v[2], RED);
@@ -309,8 +309,8 @@ should_fill_same_pixels_in_any_vertex_order(const triangleTestCases *tc) {
     }
 
     dump_image(reference);
-    framebuffer_destroy(reference);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(reference);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
@@ -323,7 +323,7 @@ typedef struct {
 } sharedEdgeTestCases;
 
 static int should_leave_no_gap_on_shared_edge(const sharedEdgeTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
     Point tl = tc->top_left, br = tc->bottom_right;
     Point tr = {br.x, tl.y, 0}, bl = {tl.x, br.y, 0};
@@ -337,7 +337,7 @@ static int should_leave_no_gap_on_shared_edge(const sharedEdgeTestCases *tc) {
     CHECK(gaps == 0);
 
     dump_image(fb);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
@@ -345,20 +345,20 @@ static int should_leave_no_gap_on_shared_edge(const sharedEdgeTestCases *tc) {
 // crash or draw outside their bounding box.
 static int
 should_handle_degenerate_filled_triangle(const triangleTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
     Draw_FilledTriangle(fb, tc->p0, tc->p1, tc->p2, RED);
     (void)check_inside_bounding_box(fb, tc);
     dump_image(fb);
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
 static int should_abort_filled_triangle_outside(const triangleTestCases *tc) {
-    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
     CHECK_ABORTS(Draw_FilledTriangle(fb, tc->p0, tc->p1, tc->p2, RED));
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 

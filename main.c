@@ -79,7 +79,7 @@ void Presenter_Cleanup(void) {
 }
 
 int main(void) {
-    Framebuffer *fb = framebuffer_create(WIDTH, HEIGHT);
+    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
     if (fb == NULL) {
         return -1;
     }
@@ -128,5 +128,5 @@ int main(void) {
     }
 
     Presenter_Cleanup();
-    framebuffer_destroy(fb);
+    Framebuffer_Destroy(fb);
 }

@@ -20,7 +20,7 @@ void Draw_Line(Framebuffer *fb, Point p0, Point p1, Color color) {
     int y = p0.y;
 
     while (1) {
-        framebuffer_put_pixel(fb, x, y, color);
+        Framebuffer_PutPixel(fb, x, y, color);
         if (x == p1.x && y == p1.y)
             break;
         int e2 = 2 * error;
