@@ -90,7 +90,7 @@ int main(void) {
         return sdl_init_error;
     }
 
-    bool running = false;
+    bool running = true;
 
     Point p0 = {0, 0, 0};
     Point p1 = {1023, 766, 0};
@@ -100,7 +100,7 @@ int main(void) {
     timespec previous = GetCurrentTime();
     double lag = 0.0;
 
-    while (!running) {
+    while (running) {
         timespec current = GetCurrentTime();
         double elapsed = (current.tv_sec - previous.tv_sec) +
                          (current.tv_nsec - previous.tv_nsec) / 1e9;
@@ -110,7 +110,7 @@ int main(void) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_EVENT_QUIT) {
-                running = true;
+                running = false;
             }
         }
 
