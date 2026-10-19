@@ -9,7 +9,7 @@ static void ppm_split_color(Color color, unsigned char rgb[3]) {
     rgb[2] = color & 0xFF;
 }
 
-int ppm_write(const Framebuffer *fb, FILE *out) {
+int PPM_Write(const Framebuffer *fb, FILE *out) {
     assert(fb != NULL && fb->pixels != NULL && out != NULL);
     if (fprintf(out, "P6\n%d %d\n255\n", fb->width, fb->height) < 0)
         return -1;

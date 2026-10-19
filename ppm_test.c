@@ -17,7 +17,7 @@ static int write_to_memory(const Framebuffer *fb, capturedOutput *output) {
     FILE *stream = open_memstream(&output->bytes, &output->length);
     if (stream == NULL)
         return -1;
-    int status = ppm_write(fb, stream);
+    int status = PPM_Write(fb, stream);
     fclose(stream);
     return status;
 }
@@ -81,7 +81,7 @@ static int should_report_write_failure(void) {
     FILE *read_only = fmemopen(storage, sizeof storage, "r");
     CHECK_AND_FAIL(read_only != NULL);
 
-    CHECK(ppm_write(fb, read_only) == -1);
+    CHECK(PPM_Write(fb, read_only) == -1);
 
     fclose(read_only);
     Framebuffer_Destroy(fb);

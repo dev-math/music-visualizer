@@ -10,8 +10,8 @@
 // out is buffered, so also check fclose: late errors (disk full) surface there.
 //
 //   FILE *file = fopen("frame.ppm", "wb");
-//   if (file == NULL || ppm_write(fb, file) != 0 || fclose(file) != 0)
+//   if (file == NULL || PPM_Write(fb, file) != 0 || fclose(file) != 0)
 //       perror("frame.ppm");
-int ppm_write(const Framebuffer *fb, FILE *out);
+int PPM_Write(const Framebuffer *fb, FILE *out);
 
 #endif

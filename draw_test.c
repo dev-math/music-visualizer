@@ -59,7 +59,7 @@ static void dump_image(const Framebuffer *fb) {
     if (file == NULL) {
         perror(path);
     } else {
-        int write_failed = ppm_write(scaled, file) != 0;
+        int write_failed = PPM_Write(scaled, file) != 0;
         if (fclose(file) != 0 || write_failed)
             perror(path);
     }
