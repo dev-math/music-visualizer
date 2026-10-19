@@ -81,7 +81,7 @@ typedef struct {
 static int should_draw_exact_pixels(const exactLineTestCases *tc) {
     Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
-    draw_line(fb, tc->from, tc->to, RED);
+    Draw_Line(fb, tc->from, tc->to, RED);
 
     for (int i = 0; i < tc->expected_count; i++) {
         CHECK(pixel_at(fb, tc->expected[i].x, tc->expected[i].y) == RED);
@@ -150,19 +150,19 @@ static int check_line_shape_properties(const Framebuffer *fb,
 static int should_draw_line_shape(const lineShapeTestCases *tc) {
     Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
-    draw_line(fb, tc->from, tc->to, RED);
+    Draw_Line(fb, tc->from, tc->to, RED);
     (void)check_line_shape_properties(fb, tc);
     dump_image(fb);
     framebuffer_destroy(fb);
     return CHECK_RESULT();
 }
 
-// An endpoint outside the framebuffer is a caller bug: draw_line asserts
+// An endpoint outside the framebuffer is a caller bug: Draw_Line asserts
 // before drawing anything.
 static int should_abort_line_outside(const lineShapeTestCases *tc) {
     Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
-    CHECK_ABORTS(draw_line(fb, tc->from, tc->to, RED));
+    CHECK_ABORTS(Draw_Line(fb, tc->from, tc->to, RED));
     framebuffer_destroy(fb);
     return CHECK_RESULT();
 }

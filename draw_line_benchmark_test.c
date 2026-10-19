@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <time.h>
 
-// Times draw_line on typical line shapes. `make bench` builds it like the
+// Times Draw_Line on typical line shapes. `make bench` builds it like the
 // release (-O2, NDEBUG: no asserts, no sanitizers) and draws ~10M pixels per
 // scenario; under `make test` it only does a small smoke run, whose timings
 // mean nothing (-O0 + ASan). Usage: draw_line_benchmark_test [pixels per
@@ -56,7 +56,7 @@ static int should_draw_fast(const benchmarkCases *tc) {
         double start = now_ns();
         for (long pass = 0; pass < passes; pass++)
             for (int i = 0; i < tc->count; i++)
-                draw_line(fb, tc->segments[i].from, tc->segments[i].to, RED);
+                Draw_Line(fb, tc->segments[i].from, tc->segments[i].to, RED);
         double elapsed = now_ns() - start;
         if (repeat == 0 || elapsed < best_ns)
             best_ns = elapsed;

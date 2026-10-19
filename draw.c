@@ -9,7 +9,7 @@ static inline int is_inside(const Framebuffer *fb, Point p) {
 }
 
 /* bresenham's line algorithm */
-void draw_line(Framebuffer *fb, Point p0, Point p1, Color color) {
+void Draw_Line(Framebuffer *fb, Point p0, Point p1, Color color) {
     assert(is_inside(fb, p0) && is_inside(fb, p1));
 
     int dx = abs(p1.x - p0.x), step_x = p0.x < p1.x ? 1 : -1;
@@ -39,9 +39,9 @@ void Draw_TrianglePerimeter(Framebuffer *fb, Point p0, Point p1, Point p2,
                             Color color) {
     assert(is_inside(fb, p0) && is_inside(fb, p1) && is_inside(fb, p2));
 
-    draw_line(fb, p0, p1, color);
-    draw_line(fb, p1, p2, color);
-    draw_line(fb, p0, p2, color);
+    Draw_Line(fb, p0, p1, color);
+    Draw_Line(fb, p1, p2, color);
+    Draw_Line(fb, p0, p2, color);
 }
 
 int sort_points_by_y_axis(const void *a, const void *b) {
@@ -59,7 +59,7 @@ void fillBottomFlatTriangle(Framebuffer *fb, Point v0, Point v1, Point v2,
     for (int scanlineY = v0.y; scanlineY <= v1.y; scanlineY++) {
         Point p = {curx1, scanlineY, 0};
         Point p1 = {curx2, scanlineY, 0};
-        draw_line(fb, p, p1, color);
+        Draw_Line(fb, p, p1, color);
         curx1 += invslope1;
         curx2 += invslope2;
     }
@@ -76,7 +76,7 @@ void fillTopFlatTriangle(Framebuffer *fb, Point v1, Point v2, Point v3,
     for (int scanlineY = v3.y; scanlineY > v1.y; scanlineY--) {
         Point p = {curx1, scanlineY, 0};
         Point p1 = {curx2, scanlineY, 0};
-        draw_line(fb, p, p1, color);
+        Draw_Line(fb, p, p1, color);
         curx1 -= invslope1;
         curx2 -= invslope2;
     }

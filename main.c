@@ -98,7 +98,7 @@ int main(void) {
     Color green = 0x0000FF00;
 
     Draw_FilledTriangle(fb, p0, p1, p2, green);
-    /* draw_line(fb, p0, p1, green); */
+    /* Draw_Line(fb, p0, p1, green); */
 
     timespec previous = GetCurrentTime();
     double lag = 0.0;

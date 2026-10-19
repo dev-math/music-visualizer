@@ -52,7 +52,7 @@ The canvas representation start at (0,0) at goes to top-left to bottom-right (x,
 
 2. **PPM output**: saves a framebuffer as a `.ppm` image file, to inspect a frame without a window.
 
-3. **Line drawing**: `draw_line` draws a straight line between two pixels with Bresenham's algorithm, stepping one pixel at a time along the longer axis using only integers.
+3. **Line drawing**: `Draw_Line` draws a straight line between two pixels with Bresenham's algorithm, stepping one pixel at a time along the longer axis using only integers.
 
 4. **Window**: `main.c` is the only code that talks to SDL3. Every frame it copies the framebuffer into an SDL texture and shows it in a resizable window, scaled with letterboxing so the image keeps its aspect ratio.
 
