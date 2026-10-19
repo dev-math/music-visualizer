@@ -15,5 +15,7 @@ typedef Vector3 Point;
 void draw_line(Framebuffer *fb, Point p0, Point p1, Color color);
 void Draw_TrianglePerimeter(Framebuffer *fb, Point p0, Point p1, Point p2,
                             Color color);
+void Draw_FilledTriangle(Framebuffer *fb, Point p0, Point p1, Point p2,
+                         Color color);
 
 #endif
