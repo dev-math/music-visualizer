@@ -104,7 +104,7 @@ int main(void) {
         timespec current = GetCurrentTime();
         double elapsed = (current.tv_sec - previous.tv_sec) +
                          (current.tv_nsec - previous.tv_nsec) / 1e9;
-        lag += elapsed;
+        lag += elapsed * 1000;
         previous = current;
 
         SDL_Event event;
