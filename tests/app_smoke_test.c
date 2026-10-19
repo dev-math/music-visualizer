@@ -1,12 +1,15 @@
 // End-to-end smoke test: runs the real app binary headless (SDL's dummy video
-// driver needs no display) for a few frames and expects a
-// clean exit. The debug build has ASan/UBSan, so memory errors and leaks in
-// init, the main loop or cleanup make it exit non-zero and fail here.
+// driver needs no display), asks it to quit and expects a clean exit. SDL turns
+// SIGINT and SIGTERM into SDL_EVENT_QUIT, the same event closing the window
+// sends, so this goes through the app's own quit handling. The debug build has
+// ASan/UBSan, so memory errors and leaks in init, the main loop or cleanup make
+// it exit non-zero and fail here.
 #include "tests/check.h"
 
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -14,42 +17,81 @@
 
 // make test runs from the repo root and builds the app before this test.
 static const char *const APP_BIN = "build/debug/visualizer";
-static const int TIMEOUT_SECONDS = 10;
+static const int TIMEOUT_MS = 10 * 1000;
+static const int POLL_MS = 10;
 
 typedef struct {
     const char *name;
-    const char *video_driver;
-    const char *frames;
+    int signal;
+    int run_ms; // how long the main loop runs before the quit request
 } SmokeCase;
 
-// Runs the app with the case's environment and returns its wait status, or -1
-// if it had to be killed after TIMEOUT_SECONDS.
-static int run_app(const SmokeCase *c) {
-    pid_t pid = fork();
-    if (pid == 0) {
-        setenv("SDL_VIDEO_DRIVER", c->video_driver, 1);
-        setenv("VISUALIZER_FRAMES", c->frames, 1);
-        execl(APP_BIN, APP_BIN, (char *)NULL);
-        perror(APP_BIN);
-        _exit(127);
-    }
+static void sleep_ms(int ms) {
+    struct timespec t = {ms / 1000, (long)(ms % 1000) * 1000 * 1000};
+    nanosleep(&t, NULL);
+}
 
-    const struct timespec poll_interval = {0, 10 * 1000 * 1000};
-    for (int waited_ms = 0; waited_ms < TIMEOUT_SECONDS * 1000;
-         waited_ms += 10) {
-        int status;
-        if (waitpid(pid, &status, WNOHANG) == pid) {
-            return status;
+// True once the process catches sig, read from the SigCgt mask in
+// /proc/<pid>/status. SDL installs its handlers in SDL_Init; a signal sent
+// before that would kill the app instead of reaching its event loop.
+static int catches_signal(pid_t pid, int sig) {
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%d/status", (int)pid);
+    FILE *file = fopen(path, "r");
+    if (file == NULL)
+        return 0;
+    char line[256];
+    unsigned long long caught = 0;
+    while (fgets(line, sizeof line, file) != NULL) {
+        if (strncmp(line, "SigCgt:", 7) == 0) {
+            caught = strtoull(line + 7, NULL, 16);
+            break;
         }
-        nanosleep(&poll_interval, NULL);
+    }
+    fclose(file);
+    return (caught >> (sig - 1)) & 1;
+}
+
+// Polls until the child exits and returns its wait status, or -1 if it is
+// still running after TIMEOUT_MS (then it is killed).
+static int wait_for_exit(pid_t pid) {
+    for (int waited = 0; waited < TIMEOUT_MS; waited += POLL_MS) {
+        int status;
+        if (waitpid(pid, &status, WNOHANG) == pid)
+            return status;
+        sleep_ms(POLL_MS);
     }
     kill(pid, SIGKILL);
     waitpid(pid, NULL, 0);
     return -1;
 }
 
-static int should_exit_cleanly_after_n_frames(const SmokeCase *c) {
-    int status = run_app(c);
+static int should_exit_cleanly_on_quit(const SmokeCase *c) {
+    pid_t pid = fork();
+    CHECK_AND_FAIL(pid != -1);
+    if (pid == 0) {
+        setenv("SDL_VIDEO_DRIVER", "dummy", 1);
+        execl(APP_BIN, APP_BIN, (char *)NULL);
+        perror(APP_BIN);
+        _exit(127);
+    }
+
+    int waited = 0;
+    while (!catches_signal(pid, c->signal) && waited < TIMEOUT_MS &&
+           waitpid(pid, NULL, WNOHANG) == 0) {
+        sleep_ms(POLL_MS);
+        waited += POLL_MS;
+    }
+    int ready = catches_signal(pid, c->signal);
+    if (!ready)
+        fprintf(stderr, "    the app never installed SDL's quit handler\n");
+    else {
+        sleep_ms(c->run_ms);
+        kill(pid, c->signal);
+    }
+
+    int status = wait_for_exit(pid);
+    CHECK_AND_FAIL(ready);
     CHECK_AND_FAIL(status != -1);
     CHECK_AND_FAIL(WIFEXITED(status));
     CHECK(WEXITSTATUS(status) == 0);
@@ -61,9 +103,11 @@ int main(void) {
     // driver goes through EGL/Mesa instead, whose leaks LeakSanitizer reports
     // (with unresolvable stacks) and would fail every run.
     SmokeCase cases[] = {
-        {.name = "one frame", .video_driver = "dummy", .frames = "1"},
-        {.name = "many frames", .video_driver = "dummy", .frames = "30"},
+        {.name = "SIGTERM right after startup", .signal = SIGTERM, .run_ms = 0},
+        {.name = "SIGINT after running a while",
+         .signal = SIGINT,
+         .run_ms = 500},
     };
-    CHECK_EACH_CASE(cases, should_exit_cleanly_after_n_frames);
+    CHECK_EACH_CASE(cases, should_exit_cleanly_on_quit);
     return CHECK_RESULT();
 }
