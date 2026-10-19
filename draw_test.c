@@ -240,6 +240,128 @@ static int should_abort_perimeter_outside(const triangleTestCases *tc) {
     return CHECK_RESULT();
 }
 
+// Filled triangles: pixels right on an edge depend on the fill rule, so these
+// cases only name pixels at least 1.5 px away from every edge (inside must be
+// filled, outside must stay black), which holds for any rule and for pixel
+// centers at either integer or +0.5 coordinates.
+enum { MAX_PROBES = 8 };
+
+typedef struct {
+    const char *name;
+    Point p0, p1, p2;
+    int inside_count;
+    Point inside[MAX_PROBES];
+    int outside_count;
+    Point outside[MAX_PROBES];
+} filledTriangleTestCases;
+
+static int should_fill_triangle(const filledTriangleTestCases *tc) {
+    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+    Draw_FilledTriangle(fb, tc->p0, tc->p1, tc->p2, RED);
+
+    for (int i = 0; i < tc->inside_count; i++) {
+        CHECK(pixel_at(fb, tc->inside[i].x, tc->inside[i].y) == RED);
+    }
+    for (int i = 0; i < tc->outside_count; i++) {
+        CHECK(pixel_at(fb, tc->outside[i].x, tc->outside[i].y) == BLACK);
+    }
+    CHECK(count_pixels_with_color(fb, RED) > 0);
+    triangleTestCases box = {tc->name, tc->p0, tc->p1, tc->p2};
+    (void)check_inside_bounding_box(fb, &box);
+
+    dump_image(fb);
+    framebuffer_destroy(fb);
+    return CHECK_RESULT();
+}
+
+// The same triangle must cover the same pixels whichever vertex comes first
+// and whether it winds clockwise or counter-clockwise.
+static int
+should_fill_same_pixels_in_any_vertex_order(const triangleTestCases *tc) {
+    const Point v[3] = {tc->p0, tc->p1, tc->p2};
+    static const int orders[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2},
+                                     {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+
+    Framebuffer *reference = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    if (reference == NULL || fb == NULL) {
+        if (reference != NULL)
+            framebuffer_destroy(reference);
+        if (fb != NULL)
+            framebuffer_destroy(fb);
+        CHECK_AND_FAIL(reference != NULL && fb != NULL);
+    }
+    Draw_FilledTriangle(reference, v[0], v[1], v[2], RED);
+
+    for (int o = 1; o < 6; o++) {
+        for (int i = 0; i < TEST_WIDTH * TEST_HEIGHT; i++)
+            fb->pixels[i] = BLACK;
+        Draw_FilledTriangle(fb, v[orders[o][0]], v[orders[o][1]],
+                            v[orders[o][2]], RED);
+        int same = 1;
+        for (int i = 0; i < TEST_WIDTH * TEST_HEIGHT; i++)
+            same = same && fb->pixels[i] == reference->pixels[i];
+        if (!same)
+            fprintf(stderr, "    vertex order %d %d %d differs from 0 1 2\n",
+                    orders[o][0], orders[o][1], orders[o][2]);
+        CHECK(same);
+    }
+
+    dump_image(reference);
+    framebuffer_destroy(reference);
+    framebuffer_destroy(fb);
+    return CHECK_RESULT();
+}
+
+// Two triangles splitting a rectangle along its diagonal leave no gap: every
+// pixel strictly inside the rectangle is filled by at least one of them. (A
+// fill rule decides who owns the diagonal; this only checks nobody drops it.)
+typedef struct {
+    const char *name;
+    Point top_left, bottom_right;
+} sharedEdgeTestCases;
+
+static int should_leave_no_gap_on_shared_edge(const sharedEdgeTestCases *tc) {
+    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+    Point tl = tc->top_left, br = tc->bottom_right;
+    Point tr = {br.x, tl.y, 0}, bl = {tl.x, br.y, 0};
+    Draw_FilledTriangle(fb, tl, tr, br, RED);
+    Draw_FilledTriangle(fb, tl, br, bl, RED);
+
+    int gaps = 0;
+    for (int y = tl.y + 1; y < br.y; y++)
+        for (int x = tl.x + 1; x < br.x; x++)
+            gaps += pixel_at(fb, x, y) != RED;
+    CHECK(gaps == 0);
+
+    dump_image(fb);
+    framebuffer_destroy(fb);
+    return CHECK_RESULT();
+}
+
+// Zero-area triangles (all vertices on one line or on one pixel) must not
+// crash or draw outside their bounding box.
+static int
+should_handle_degenerate_filled_triangle(const triangleTestCases *tc) {
+    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+    Draw_FilledTriangle(fb, tc->p0, tc->p1, tc->p2, RED);
+    (void)check_inside_bounding_box(fb, tc);
+    dump_image(fb);
+    framebuffer_destroy(fb);
+    return CHECK_RESULT();
+}
+
+static int should_abort_filled_triangle_outside(const triangleTestCases *tc) {
+    Framebuffer *fb = framebuffer_create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+    CHECK_ABORTS(Draw_FilledTriangle(fb, tc->p0, tc->p1, tc->p2, RED));
+    framebuffer_destroy(fb);
+    return CHECK_RESULT();
+}
+
 int main(void) {
     static const exactLineTestCases exact_cases[] = {
         {"horizontal left to right",
@@ -406,6 +528,64 @@ int main(void) {
         {"third vertex at x = width", {0, 0, 0}, {5, 0, 0}, {TEST_WIDTH, 5, 0}},
     };
     CHECK_EACH_CASE(triangle_outside_cases, should_abort_perimeter_outside);
+
+    static const filledTriangleTestCases filled_cases[] = {
+        {"right angle at the top-left",
+         {1, 1, 0},
+         {14, 1, 0},
+         {1, 10, 0},
+         4,
+         {{3, 3, 0}, {7, 3, 0}, {5, 4, 0}, {3, 5, 0}},
+         4,
+         {{14, 4, 0}, {14, 3, 0}, {12, 10, 0}, {13, 10, 0}}},
+        {"obtuse",
+         {0, 0, 0},
+         {15, 4, 0},
+         {4, 11, 0},
+         4,
+         {{3, 3, 0}, {9, 4, 0}, {6, 5, 0}, {4, 5, 0}},
+         4,
+         {{8, 0, 0}, {10, 0, 0}, {13, 11, 0}, {15, 11, 0}}},
+        // Too thin for any pixel to be 1.5 px inside, but it has area 16, so
+        // it still fills something.
+        {"thin",
+         {1, 2, 0},
+         {14, 9, 0},
+         {2, 5, 0},
+         0,
+         {{0, 0, 0}},
+         3,
+         {{5, 2, 0}, {7, 2, 0}, {7, 9, 0}}},
+    };
+    CHECK_EACH_CASE(filled_cases, should_fill_triangle);
+
+    static const triangleTestCases vertex_order_cases[] = {
+        {"right angle", {1, 1, 0}, {14, 1, 0}, {1, 10, 0}},
+        {"obtuse", {0, 0, 0}, {15, 4, 0}, {4, 11, 0}},
+        {"flat top", {2, 2, 0}, {13, 2, 0}, {7, 10, 0}},
+        {"flat bottom", {7, 1, 0}, {2, 10, 0}, {13, 10, 0}},
+    };
+    CHECK_EACH_CASE(vertex_order_cases,
+                    should_fill_same_pixels_in_any_vertex_order);
+
+    static const sharedEdgeTestCases shared_edge_cases[] = {
+        {"shallow diagonal", {2, 2, 0}, {13, 8, 0}},
+        {"steep diagonal", {5, 0, 0}, {9, 11, 0}},
+        {"45° diagonal", {3, 1, 0}, {12, 10, 0}},
+    };
+    CHECK_EACH_CASE(shared_edge_cases, should_leave_no_gap_on_shared_edge);
+
+    static const triangleTestCases degenerate_cases[] = {
+        {"all vertices on one pixel", {5, 5, 0}, {5, 5, 0}, {5, 5, 0}},
+        {"all vertices on one row", {2, 5, 0}, {9, 5, 0}, {5, 5, 0}},
+        {"all vertices on one column", {4, 1, 0}, {4, 9, 0}, {4, 6, 0}},
+        {"all vertices on a diagonal", {1, 1, 0}, {7, 7, 0}, {4, 4, 0}},
+        {"two vertices equal", {2, 2, 0}, {2, 2, 0}, {10, 8, 0}},
+    };
+    CHECK_EACH_CASE(degenerate_cases, should_handle_degenerate_filled_triangle);
+
+    CHECK_EACH_CASE(triangle_outside_cases,
+                    should_abort_filled_triangle_outside);
 
     return CHECK_RESULT();
 }
