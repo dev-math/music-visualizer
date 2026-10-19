@@ -93,9 +93,12 @@ int main(void) {
     bool running = true;
 
     Point p0 = {0, 0, 0};
-    Point p1 = {1023, 766, 0};
+    Point p1 = {fb->width / 2, fb->height / 2, 0};
+    Point p2 = {fb->width - 1, 0, 0};
     Color green = 0x0000FF00;
-    draw_line(fb, p0, p1, green);
+
+    Draw_FilledTriangle(fb, p0, p1, p2, green);
+    /* draw_line(fb, p0, p1, green); */
 
     timespec previous = GetCurrentTime();
     double lag = 0.0;
