@@ -1,0 +1,16 @@
+# Small stand-in model for `make run` and the app smoke test: an octahedron
+# with its corners on the axes, inside the [-1, 1] range the app expects.
+v 0.8 0 0
+v -0.8 0 0
+v 0 0.8 0
+v 0 -0.8 0
+v 0 0 0.8
+v 0 0 -0.8
+f 1 3 5
+f 3 2 5
+f 2 4 5
+f 4 1 5
+f 3 1 6
+f 2 3 6
+f 4 2 6
+f 1 4 6
