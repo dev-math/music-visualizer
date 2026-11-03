@@ -16,8 +16,8 @@ enum { BENCH_WIDTH = 1024, BENCH_HEIGHT = 768, BENCH_REPEATS = 5 };
 static const Color RED = 0xFF0000;
 
 typedef struct {
-    Point from;
-    Point to;
+    Pixel from;
+    Pixel to;
 } Segment;
 
 typedef struct {
@@ -79,7 +79,7 @@ static int should_draw_fast(const benchmarkCases *tc) {
 }
 
 static void add(benchmarkCases *tc, int x0, int y0, int x1, int y1) {
-    tc->segments[tc->count++] = (Segment){{x0, y0, 0}, {x1, y1, 0}};
+    tc->segments[tc->count++] = (Segment){{x0, y0}, {x1, y1}};
 }
 
 // Lines from the centre to every 4th border pixel: all directions and slopes,
@@ -111,15 +111,15 @@ int main(int argc, char **argv) {
 
     // Static: the segment arrays are too big for the stack.
     static benchmarkCases cases[] = {
-        {"horizontal, full width", {{{0, 384, 0}, {1023, 384, 0}}}, 1},
-        {"vertical, full height", {{{512, 0, 0}, {512, 767, 0}}}, 1},
-        {"45 degree diagonal", {{{0, 0, 0}, {767, 767, 0}}}, 1},
-        {"shallow", {{{0, 100, 0}, {1023, 400, 0}}}, 1},
-        {"steep", {{{100, 0, 0}, {400, 767, 0}}}, 1},
+        {"horizontal, full width", {{{0, 384}, {1023, 384}}}, 1},
+        {"vertical, full height", {{{512, 0}, {512, 767}}}, 1},
+        {"45 degree diagonal", {{{0, 0}, {767, 767}}}, 1},
+        {"shallow", {{{0, 100}, {1023, 400}}}, 1},
+        {"steep", {{{100, 0}, {400, 767}}}, 1},
         {"backwards (right to left, bottom to top)",
-         {{{1023, 700, 0}, {0, 50, 0}}},
+         {{{1023, 700}, {0, 50}}},
          1},
-        {"single point", {{{10, 10, 0}, {10, 10, 0}}}, 1},
+        {"single point", {{{10, 10}, {10, 10}}}, 1},
         {.name = "short 8-pixel lines"},
         {.name = "star: centre to the border"},
     };

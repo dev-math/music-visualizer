@@ -1,6 +1,7 @@
 #include "framebuffer.h"
 #include "tests/check.h"
 #include <limits.h>
+#include <math.h>
 #include <stdint.h>
 
 typedef struct {
@@ -59,7 +60,7 @@ static int count_pixels_with_color(const Framebuffer *fb, Color color) {
 static int should_put_pixel_color(const putPixelTestCases *tc) {
     Framebuffer *fb = Framebuffer_Create(1024, 768);
     CHECK_AND_FAIL(fb != NULL);
-    Framebuffer_PutPixel(fb, tc->x, tc->y, tc->color);
+    Framebuffer_PutPixel(fb, (Pixel){tc->x, tc->y}, tc->color);
     CHECK(count_pixels_with_color(fb, tc->color) == 1);
     CHECK(count_pixels_with_color(fb, BLACK) == 1024 * 768 - 1);
     Framebuffer_Destroy(fb);
@@ -77,8 +78,8 @@ typedef struct {
 static int should_keep_distinct_pixels(const distinctPixelsTestCases *tc) {
     Framebuffer *fb = Framebuffer_Create(1024, 768);
     CHECK_AND_FAIL(fb != NULL);
-    Framebuffer_PutPixel(fb, tc->first_x, tc->first_y, RED);
-    Framebuffer_PutPixel(fb, tc->second_x, tc->second_y, GREEN);
+    Framebuffer_PutPixel(fb, (Pixel){tc->first_x, tc->first_y}, RED);
+    Framebuffer_PutPixel(fb, (Pixel){tc->second_x, tc->second_y}, GREEN);
     CHECK(count_pixels_with_color(fb, RED) == 1);
     CHECK(count_pixels_with_color(fb, GREEN) == 1);
     Framebuffer_Destroy(fb);
@@ -88,7 +89,7 @@ static int should_keep_distinct_pixels(const distinctPixelsTestCases *tc) {
 static int should_abort_put_pixel_outside(const putPixelTestCases *tc) {
     Framebuffer *fb = Framebuffer_Create(1024, 768);
     CHECK_AND_FAIL(fb != NULL);
-    CHECK_ABORTS(Framebuffer_PutPixel(fb, tc->x, tc->y, tc->color));
+    CHECK_ABORTS(Framebuffer_PutPixel(fb, (Pixel){tc->x, tc->y}, tc->color));
     Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
@@ -96,10 +97,93 @@ static int should_abort_put_pixel_outside(const putPixelTestCases *tc) {
 static int should_overwrite_put_pixel(void) {
     Framebuffer *fb = Framebuffer_Create(1024, 768);
     CHECK_AND_FAIL(fb != NULL);
-    Framebuffer_PutPixel(fb, 10, 20, RED);
-    Framebuffer_PutPixel(fb, 10, 20, GREEN);
+    Framebuffer_PutPixel(fb, (Pixel){10, 20}, RED);
+    Framebuffer_PutPixel(fb, (Pixel){10, 20}, GREEN);
     CHECK(count_pixels_with_color(fb, RED) == 0);
     CHECK(count_pixels_with_color(fb, GREEN) == 1);
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+typedef struct {
+    const char *name;
+    float firstDepth;
+    float secondDepth;
+    bool expectedSecondWins;
+} depthTestCases;
+
+// The second write only lands when it is strictly nearer, so a tie keeps
+// whatever was drawn first.
+static int should_keep_the_nearest_pixel(const depthTestCases *tc) {
+    Framebuffer *fb = Framebuffer_Create(64, 48);
+    CHECK_AND_FAIL(fb != NULL);
+    Pixel p = {10, 20};
+
+    bool firstWritten = Framebuffer_PutPixelDepth(fb, p, tc->firstDepth, RED);
+    bool secondWritten =
+        Framebuffer_PutPixelDepth(fb, p, tc->secondDepth, GREEN);
+
+    CHECK(firstWritten);
+    CHECK(secondWritten == tc->expectedSecondWins);
+    CHECK(count_pixels_with_color(fb, tc->expectedSecondWins ? GREEN : RED) ==
+          1);
+    CHECK(count_pixels_with_color(fb, tc->expectedSecondWins ? RED : GREEN) ==
+          0);
+    CHECK(fb->depth[p.y * fb->width + p.x] ==
+          (tc->expectedSecondWins ? tc->secondDepth : tc->firstDepth));
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+static int check_all_depths_infinite(const Framebuffer *fb) {
+    CHECK_AND_FAIL(fb->depth != NULL);
+    for (int index = 0; index < fb->width * fb->height; index++) {
+        CHECK_AND_FAIL(isinf(fb->depth[index]) && fb->depth[index] > 0);
+    }
+    return CHECK_RESULT();
+}
+
+static int should_start_with_nothing_drawn(void) {
+    Framebuffer *fb = Framebuffer_Create(64, 48);
+    CHECK_AND_FAIL(fb != NULL);
+    check_all_depths_infinite(fb);
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+static int should_accept_any_depth_on_an_untouched_pixel(void) {
+    Framebuffer *fb = Framebuffer_Create(64, 48);
+    CHECK_AND_FAIL(fb != NULL);
+    CHECK(Framebuffer_PutPixelDepth(fb, (Pixel){0, 0}, 1e30f, RED));
+    CHECK(Framebuffer_PutPixelDepth(fb, (Pixel){1, 0}, -1e30f, RED));
+    CHECK(count_pixels_with_color(fb, RED) == 2);
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+static int should_reset_colour_and_depth_on_clear(void) {
+    Framebuffer *fb = Framebuffer_Create(64, 48);
+    CHECK_AND_FAIL(fb != NULL);
+    Framebuffer_PutPixelDepth(fb, (Pixel){5, 5}, 0.5f, RED);
+
+    Framebuffer_Clear(fb, GREEN);
+
+    CHECK(count_pixels_with_color(fb, RED) == 0);
+    CHECK(count_pixels_with_color(fb, GREEN) == fb->width * fb->height);
+    check_all_depths_infinite(fb);
+    // A pixel rejected before the clear is accepted after it.
+    CHECK(Framebuffer_PutPixelDepth(fb, (Pixel){5, 5}, 0.9f, RED));
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+static int should_abort_put_pixel_depth_outside(const putPixelTestCases *tc) {
+    Framebuffer *fb = Framebuffer_Create(1024, 768);
+    CHECK_AND_FAIL(fb != NULL);
+    CHECK_ABORTS(
+        Framebuffer_PutPixelDepth(fb, (Pixel){tc->x, tc->y}, 0.5f, tc->color));
     Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
@@ -155,6 +239,21 @@ int main(void) {
     CHECK_EACH_CASE(outside_cases, should_abort_put_pixel_outside);
 
     CHECK_RUN(should_overwrite_put_pixel);
+
+    static const depthTestCases depth_cases[] = {
+        {"nearer overwrites", 0.8f, 0.2f, true},
+        {"farther is discarded", 0.2f, 0.8f, false},
+        {"equal depth keeps the first", 0.5f, 0.5f, false},
+        {"negative depth is still nearer", 0.0f, -1.0f, true},
+        {"barely nearer still wins", 0.5f, 0.4999f, true},
+    };
+    CHECK_EACH_CASE(depth_cases, should_keep_the_nearest_pixel);
+
+    CHECK_EACH_CASE(outside_cases, should_abort_put_pixel_depth_outside);
+
+    CHECK_RUN(should_start_with_nothing_drawn);
+    CHECK_RUN(should_accept_any_depth_on_an_untouched_pixel);
+    CHECK_RUN(should_reset_colour_and_depth_on_clear);
 
     return CHECK_RESULT();
 }

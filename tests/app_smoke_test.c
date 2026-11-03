@@ -17,6 +17,7 @@
 
 // make test runs from the repo root and builds the app before this test.
 static const char *const APP_BIN = "build/debug/visualizer";
+static const char *const MODEL = "tests/octahedron.obj";
 static const int TIMEOUT_MS = 10 * 1000;
 static const int POLL_MS = 10;
 
@@ -71,7 +72,7 @@ static int should_exit_cleanly_on_quit(const SmokeCase *c) {
     CHECK_AND_FAIL(pid != -1);
     if (pid == 0) {
         setenv("SDL_VIDEO_DRIVER", "dummy", 1);
-        execl(APP_BIN, APP_BIN, (char *)NULL);
+        execl(APP_BIN, APP_BIN, MODEL, (char *)NULL);
         perror(APP_BIN);
         _exit(127);
     }

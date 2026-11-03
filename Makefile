@@ -22,6 +22,9 @@ BENCH_BINS := $(patsubst %.c,build/bench/%,$(wildcard *_benchmark_test.c))
 
 IMAGE_NAME := cg-visualizer
 
+# Model that `make run` opens; override with `make run MODEL=path/to.obj`.
+MODEL ?= tests/octahedron.obj
+
 # Tools come from mise.toml; `mise exec` works without shell activation.
 DEVCONTAINER := mise exec -- devcontainer
 JQ := mise exec -- jq
@@ -49,7 +52,7 @@ run:
 	$(WATCHEXEC) --restart --exts c,h -- $(MAKE) run
 else
 run: $(DEBUG_BIN)
-	./$(DEBUG_BIN)
+	./$(DEBUG_BIN) $(MODEL)
 endif
 
 watch:

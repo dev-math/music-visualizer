@@ -1,6 +1,7 @@
 #include "framebuffer.h"
 #include <assert.h>
 #include <limits.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,8 +45,20 @@ Framebuffer *Framebuffer_Create(int width, int height) {
         return NULL;
     }
 
+    fb->depth = malloc(sizeof(float) * pixelsNumber);
+
+    if (fb->depth == NULL) {
+        fprintf(stderr,
+                "Memory allocation for depth array failed, array size = %d\n",
+                pixelsNumber);
+        free(fb->pixels);
+        free(fb);
+        return NULL;
+    }
+
     for (int index = 0; index < pixelsNumber; index++) {
         fb->pixels[index] = BLACK;
+        fb->depth[index] = INFINITY;
     }
 
     fb->height = height;
@@ -56,11 +69,34 @@ Framebuffer *Framebuffer_Create(int width, int height) {
 
 void Framebuffer_Destroy(Framebuffer *fb) {
     free(fb->pixels);
+    free(fb->depth);
     free(fb);
 }
 
-void Framebuffer_PutPixel(Framebuffer *fb, int x, int y, Color color) {
+void Framebuffer_PutPixel(Framebuffer *fb, Pixel p, Color color) {
     assert(fb != NULL && fb->pixels != NULL);
-    assert(x >= 0 && y >= 0 && x < fb->width && y < fb->height);
-    fb->pixels[y * fb->width + x] = color;
+    assert(p.x >= 0 && p.y >= 0 && p.x < fb->width && p.y < fb->height);
+    fb->pixels[p.y * fb->width + p.x] = color;
+}
+
+void Framebuffer_Clear(Framebuffer *fb, Color color) {
+    assert(fb != NULL && fb->pixels != NULL && fb->depth != NULL);
+    for (int index = 0; index < fb->width * fb->height; index++) {
+        fb->pixels[index] = color;
+        fb->depth[index] = INFINITY;
+    }
+}
+
+bool Framebuffer_PutPixelDepth(Framebuffer *fb, Pixel p, float depth,
+                               Color color) {
+    assert(fb != NULL && fb->pixels != NULL && fb->depth != NULL);
+    assert(p.x >= 0 && p.y >= 0 && p.x < fb->width && p.y < fb->height);
+
+    int index = p.y * fb->width + p.x;
+    if (depth >= fb->depth[index])
+        return false;
+
+    fb->depth[index] = depth;
+    fb->pixels[index] = color;
+    return true;
 }

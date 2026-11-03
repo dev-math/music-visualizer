@@ -35,7 +35,7 @@ static int should_write_bytes(const pixelBytesTestCases *tc) {
     Framebuffer *fb = Framebuffer_Create(tc->width, tc->height);
     CHECK_AND_FAIL(fb != NULL);
     for (int index = 0; index < tc->width * tc->height; index++) {
-        Framebuffer_PutPixel(fb, index % tc->width, index / tc->width,
+        Framebuffer_PutPixel(fb, (Pixel){index % tc->width, index / tc->width},
                              tc->colors[index]);
     }
 

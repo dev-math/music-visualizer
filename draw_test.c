@@ -4,6 +4,7 @@
 #include "tests/check.h"
 #include <ctype.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -52,7 +53,7 @@ static void dump_image(const Framebuffer *fb) {
     for (int y = 0; y < scaled->height; y++)
         for (int x = 0; x < scaled->width; x++)
             Framebuffer_PutPixel(
-                scaled, x, y,
+                scaled, (Pixel){x, y},
                 fb->pixels[(y / DUMP_SCALE) * fb->width + x / DUMP_SCALE]);
 
     FILE *file = fopen(path, "wb");
@@ -72,10 +73,10 @@ static int min_int(int a, int b) { return a < b ? a : b; }
 // Lines with only one right answer: exactly these pixels, nothing else.
 typedef struct {
     const char *name;
-    Point from;
-    Point to;
+    Pixel from;
+    Pixel to;
     int expected_count;
-    Point expected[TEST_WIDTH];
+    Pixel expected[TEST_WIDTH];
 } exactLineTestCases;
 
 static int should_draw_exact_pixels(const exactLineTestCases *tc) {
@@ -99,8 +100,8 @@ static int should_draw_exact_pixels(const exactLineTestCases *tc) {
 // correct thin line has instead of exact pixels.
 typedef struct {
     const char *name;
-    Point from;
-    Point to;
+    Pixel from;
+    Pixel to;
 } lineShapeTestCases;
 
 // Its CHECK_AND_FAILs return from here only, so the caller still frees fb.
@@ -171,9 +172,9 @@ static int should_abort_line_outside(const lineShapeTestCases *tc) {
 // horizontal, vertical or 45° lines, so every pixel is fixed.
 typedef struct {
     const char *name;
-    Point p0, p1, p2;
+    Pixel p0, p1, p2;
     int expected_count;
-    Point expected[3 * TEST_WIDTH];
+    Pixel expected[3 * TEST_WIDTH];
 } exactPerimeterTestCases;
 
 static int should_draw_exact_perimeter(const exactPerimeterTestCases *tc) {
@@ -195,7 +196,7 @@ static int should_draw_exact_perimeter(const exactPerimeterTestCases *tc) {
 
 typedef struct {
     const char *name;
-    Point p0, p1, p2;
+    Pixel p0, p1, p2;
 } triangleTestCases;
 
 // Nothing outside the box spanned by the three vertices. Its CHECK_AND_FAIL
@@ -248,11 +249,11 @@ enum { MAX_PROBES = 8 };
 
 typedef struct {
     const char *name;
-    Point p0, p1, p2;
+    Pixel p0, p1, p2;
     int inside_count;
-    Point inside[MAX_PROBES];
+    Pixel inside[MAX_PROBES];
     int outside_count;
-    Point outside[MAX_PROBES];
+    Pixel outside[MAX_PROBES];
 } filledTriangleTestCases;
 
 static int should_fill_triangle(const filledTriangleTestCases *tc) {
@@ -279,7 +280,7 @@ static int should_fill_triangle(const filledTriangleTestCases *tc) {
 // and whether it winds clockwise or counter-clockwise.
 static int
 should_fill_same_pixels_in_any_vertex_order(const triangleTestCases *tc) {
-    const Point v[3] = {tc->p0, tc->p1, tc->p2};
+    const Pixel v[3] = {tc->p0, tc->p1, tc->p2};
     static const int orders[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2},
                                      {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
 
@@ -319,14 +320,14 @@ should_fill_same_pixels_in_any_vertex_order(const triangleTestCases *tc) {
 // fill rule decides who owns the diagonal; this only checks nobody drops it.)
 typedef struct {
     const char *name;
-    Point top_left, bottom_right;
+    Pixel top_left, bottom_right;
 } sharedEdgeTestCases;
 
 static int should_leave_no_gap_on_shared_edge(const sharedEdgeTestCases *tc) {
     Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
-    Point tl = tc->top_left, br = tc->bottom_right;
-    Point tr = {br.x, tl.y, 0}, bl = {tl.x, br.y, 0};
+    Pixel tl = tc->top_left, br = tc->bottom_right;
+    Pixel tr = {br.x, tl.y}, bl = {tl.x, br.y};
     Draw_FilledTriangle(fb, tl, tr, br, RED);
     Draw_FilledTriangle(fb, tl, br, bl, RED);
 
@@ -362,102 +363,204 @@ static int should_abort_filled_triangle_outside(const triangleTestCases *tc) {
     return CHECK_RESULT();
 }
 
+static const Color GREEN = 0x00FF00;
+
+static Vertex at_depth(Pixel p, float depth) {
+    Vertex v = {p, depth};
+    return v;
+}
+
+// The whole point of the z-buffer: whichever surface is nearer wins, no
+// matter which one was drawn first.
+static int should_keep_the_nearest_surface(const triangleTestCases *tc) {
+    Framebuffer *near = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *far = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(near != NULL && far != NULL);
+
+    // Same two overlapping triangles, drawn in opposite orders.
+    Draw_FilledTriangleDepth(near, at_depth(tc->p0, 0.2f),
+                             at_depth(tc->p1, 0.2f), at_depth(tc->p2, 0.2f),
+                             RED);
+    Draw_FilledTriangleDepth(near, at_depth(tc->p0, 0.8f),
+                             at_depth(tc->p1, 0.8f), at_depth(tc->p2, 0.8f),
+                             GREEN);
+
+    Draw_FilledTriangleDepth(far, at_depth(tc->p0, 0.8f),
+                             at_depth(tc->p1, 0.8f), at_depth(tc->p2, 0.8f),
+                             GREEN);
+    Draw_FilledTriangleDepth(far, at_depth(tc->p0, 0.2f),
+                             at_depth(tc->p1, 0.2f), at_depth(tc->p2, 0.2f),
+                             RED);
+
+    CHECK(count_pixels_with_color(near, GREEN) == 0);
+    CHECK(count_pixels_with_color(far, GREEN) == 0);
+    CHECK(count_pixels_with_color(near, RED) > 0);
+    CHECK(count_pixels_with_color(near, RED) ==
+          count_pixels_with_color(far, RED));
+
+    Framebuffer_Destroy(near);
+    Framebuffer_Destroy(far);
+    return CHECK_RESULT();
+}
+
+static int
+should_fill_the_same_pixels_in_any_winding(const triangleTestCases *tc) {
+    Framebuffer *clockwise = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *counter = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(clockwise != NULL && counter != NULL);
+
+    Draw_FilledTriangleDepth(clockwise, at_depth(tc->p0, 0.5f),
+                             at_depth(tc->p1, 0.5f), at_depth(tc->p2, 0.5f),
+                             RED);
+    Draw_FilledTriangleDepth(counter, at_depth(tc->p2, 0.5f),
+                             at_depth(tc->p1, 0.5f), at_depth(tc->p0, 0.5f),
+                             RED);
+
+    for (int index = 0; index < TEST_WIDTH * TEST_HEIGHT; index++)
+        CHECK_AND_FAIL(clockwise->pixels[index] == counter->pixels[index]);
+
+    Framebuffer_Destroy(clockwise);
+    Framebuffer_Destroy(counter);
+    return CHECK_RESULT();
+}
+
+static int
+should_draw_nothing_for_a_degenerate_triangle(const triangleTestCases *tc) {
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+    Draw_FilledTriangleDepth(fb, at_depth(tc->p0, 0.5f), at_depth(tc->p1, 0.5f),
+                             at_depth(tc->p2, 0.5f), RED);
+    CHECK(count_pixels_with_color(fb, RED) == 0);
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// A triangle tilted in depth: the stored depth has to rise from the near
+// corner towards the far one instead of being constant.
+static int should_interpolate_depth_across_the_triangle(void) {
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    Pixel nearCorner = {1, 1}, farCorner = {14, 1}, third = {1, 10};
+    Draw_FilledTriangleDepth(fb, at_depth(nearCorner, 0.1f),
+                             at_depth(farCorner, 0.9f), at_depth(third, 0.1f),
+                             RED);
+
+    float atNear = fb->depth[nearCorner.y * fb->width + nearCorner.x];
+    float atFar = fb->depth[farCorner.y * fb->width + farCorner.x];
+    float atMiddle = fb->depth[1 * fb->width + 7];
+
+    CHECK(atNear < atMiddle);
+    CHECK(atMiddle < atFar);
+    CHECK(fabsf(atNear - 0.1f) < 0.05f);
+    CHECK(fabsf(atFar - 0.9f) < 0.05f);
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+static int should_abort_depth_triangle_outside(const triangleTestCases *tc) {
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+    CHECK_ABORTS(Draw_FilledTriangleDepth(fb, at_depth(tc->p0, 0.5f),
+                                          at_depth(tc->p1, 0.5f),
+                                          at_depth(tc->p2, 0.5f), RED));
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
 int main(void) {
     static const exactLineTestCases exact_cases[] = {
         {"horizontal left to right",
-         {2, 5, 0},
-         {6, 5, 0},
+         {2, 5},
+         {6, 5},
          5,
-         {{2, 5, 0}, {3, 5, 0}, {4, 5, 0}, {5, 5, 0}, {6, 5, 0}}},
+         {{2, 5}, {3, 5}, {4, 5}, {5, 5}, {6, 5}}},
         {"horizontal right to left",
-         {6, 5, 0},
-         {2, 5, 0},
+         {6, 5},
+         {2, 5},
          5,
-         {{2, 5, 0}, {3, 5, 0}, {4, 5, 0}, {5, 5, 0}, {6, 5, 0}}},
+         {{2, 5}, {3, 5}, {4, 5}, {5, 5}, {6, 5}}},
         {"vertical top to bottom",
-         {7, 1, 0},
-         {7, 4, 0},
+         {7, 1},
+         {7, 4},
          4,
-         {{7, 1, 0}, {7, 2, 0}, {7, 3, 0}, {7, 4, 0}}},
+         {{7, 1}, {7, 2}, {7, 3}, {7, 4}}},
         {"vertical bottom to top",
-         {7, 4, 0},
-         {7, 1, 0},
+         {7, 4},
+         {7, 1},
          4,
-         {{7, 1, 0}, {7, 2, 0}, {7, 3, 0}, {7, 4, 0}}},
+         {{7, 1}, {7, 2}, {7, 3}, {7, 4}}},
         {"diagonal down-right",
-         {1, 1, 0},
-         {4, 4, 0},
+         {1, 1},
+         {4, 4},
          4,
-         {{1, 1, 0}, {2, 2, 0}, {3, 3, 0}, {4, 4, 0}}},
+         {{1, 1}, {2, 2}, {3, 3}, {4, 4}}},
         {"diagonal up-right",
-         {1, 4, 0},
-         {4, 1, 0},
+         {1, 4},
+         {4, 1},
          4,
-         {{1, 4, 0}, {2, 3, 0}, {3, 2, 0}, {4, 1, 0}}},
+         {{1, 4}, {2, 3}, {3, 2}, {4, 1}}},
         {"diagonal up-left",
-         {4, 4, 0},
-         {1, 1, 0},
+         {4, 4},
+         {1, 1},
          4,
-         {{1, 1, 0}, {2, 2, 0}, {3, 3, 0}, {4, 4, 0}}},
+         {{1, 1}, {2, 2}, {3, 3}, {4, 4}}},
         // A zero-length line (both endpoints equal) draws a single point.
-        {"single point", {3, 4, 0}, {3, 4, 0}, 1, {{3, 4, 0}}},
-        {"single point at the top-left corner",
-         {0, 0, 0},
-         {0, 0, 0},
-         1,
-         {{0, 0, 0}}},
+        {"single point", {3, 4}, {3, 4}, 1, {{3, 4}}},
+        {"single point at the top-left corner", {0, 0}, {0, 0}, 1, {{0, 0}}},
         {"single point at the bottom-right corner",
-         {TEST_WIDTH - 1, TEST_HEIGHT - 1, 0},
-         {TEST_WIDTH - 1, TEST_HEIGHT - 1, 0},
+         {TEST_WIDTH - 1, TEST_HEIGHT - 1},
+         {TEST_WIDTH - 1, TEST_HEIGHT - 1},
          1,
-         {{TEST_WIDTH - 1, TEST_HEIGHT - 1, 0}}},
+         {{TEST_WIDTH - 1, TEST_HEIGHT - 1}}},
         {"full first row",
-         {0, 0, 0},
-         {15, 0, 0},
+         {0, 0},
+         {15, 0},
          16,
-         {{0, 0, 0},
-          {1, 0, 0},
-          {2, 0, 0},
-          {3, 0, 0},
-          {4, 0, 0},
-          {5, 0, 0},
-          {6, 0, 0},
-          {7, 0, 0},
-          {8, 0, 0},
-          {9, 0, 0},
-          {10, 0, 0},
-          {11, 0, 0},
-          {12, 0, 0},
-          {13, 0, 0},
-          {14, 0, 0},
-          {15, 0, 0}}},
+         {{0, 0},
+          {1, 0},
+          {2, 0},
+          {3, 0},
+          {4, 0},
+          {5, 0},
+          {6, 0},
+          {7, 0},
+          {8, 0},
+          {9, 0},
+          {10, 0},
+          {11, 0},
+          {12, 0},
+          {13, 0},
+          {14, 0},
+          {15, 0}}},
     };
     CHECK_EACH_CASE(exact_cases, should_draw_exact_pixels);
 
     static const lineShapeTestCases shape_cases[] = {
-        {"shallow down-right", {0, 0, 0}, {10, 3, 0}},
-        {"shallow up-left", {10, 3, 0}, {0, 0, 0}},
-        {"shallow up-right", {0, 7, 0}, {12, 2, 0}},
-        {"shallow down-left", {12, 2, 0}, {0, 7, 0}},
-        {"steep down-right", {2, 0, 0}, {5, 11, 0}},
-        {"steep up-left", {5, 11, 0}, {2, 0, 0}},
-        {"steep up-right", {3, 11, 0}, {7, 1, 0}},
-        {"steep down-left", {7, 1, 0}, {3, 11, 0}},
-        {"corner to corner", {0, 0, 0}, {15, 11, 0}},
-        {"one step off horizontal", {0, 6, 0}, {15, 7, 0}},
-        {"one step off vertical", {8, 0, 0}, {9, 11, 0}},
+        {"shallow down-right", {0, 0}, {10, 3}},
+        {"shallow up-left", {10, 3}, {0, 0}},
+        {"shallow up-right", {0, 7}, {12, 2}},
+        {"shallow down-left", {12, 2}, {0, 7}},
+        {"steep down-right", {2, 0}, {5, 11}},
+        {"steep up-left", {5, 11}, {2, 0}},
+        {"steep up-right", {3, 11}, {7, 1}},
+        {"steep down-left", {7, 1}, {3, 11}},
+        {"corner to corner", {0, 0}, {15, 11}},
+        {"one step off horizontal", {0, 6}, {15, 7}},
+        {"one step off vertical", {8, 0}, {9, 11}},
     };
     CHECK_EACH_CASE(shape_cases, should_draw_line_shape);
 
     static const lineShapeTestCases outside_cases[] = {
-        {"from x = -1", {-1, 5, 0}, {6, 5, 0}},
-        {"from y = -1", {3, -1, 0}, {3, 8, 0}},
-        {"from x = width", {TEST_WIDTH, 5, 0}, {6, 5, 0}},
-        {"from y = height", {3, TEST_HEIGHT, 0}, {3, 8, 0}},
-        {"to x = -1", {6, 5, 0}, {-1, 5, 0}},
-        {"to y = height", {3, 8, 0}, {3, TEST_HEIGHT, 0}},
-        {"both outside, crossing the screen", {-5, 3, 0}, {20, 3, 0}},
-        {"both far away", {INT_MIN, INT_MIN, 0}, {INT_MAX, INT_MAX, 0}},
+        {"from x = -1", {-1, 5}, {6, 5}},
+        {"from y = -1", {3, -1}, {3, 8}},
+        {"from x = width", {TEST_WIDTH, 5}, {6, 5}},
+        {"from y = height", {3, TEST_HEIGHT}, {3, 8}},
+        {"to x = -1", {6, 5}, {-1, 5}},
+        {"to y = height", {3, 8}, {3, TEST_HEIGHT}},
+        {"both outside, crossing the screen", {-5, 3}, {20, 3}},
+        {"both far away", {INT_MIN, INT_MIN}, {INT_MAX, INT_MAX}},
     };
     CHECK_EACH_CASE(outside_cases, should_abort_line_outside);
 
@@ -465,127 +568,129 @@ int main(void) {
         // Legs along row 2 and column 2, hypotenuse at 45°; the three corners
         // are shared by two edges each, so 7 + 7 + 7 - 3 pixels.
         {"right angle at the top-left",
-         {2, 2, 0},
-         {8, 2, 0},
-         {2, 8, 0},
+         {2, 2},
+         {8, 2},
+         {2, 8},
          18,
-         {{2, 2, 0},
-          {3, 2, 0},
-          {4, 2, 0},
-          {5, 2, 0},
-          {6, 2, 0},
-          {7, 2, 0},
-          {8, 2, 0},
-          {2, 3, 0},
-          {2, 4, 0},
-          {2, 5, 0},
-          {2, 6, 0},
-          {2, 7, 0},
-          {2, 8, 0},
-          {7, 3, 0},
-          {6, 4, 0},
-          {5, 5, 0},
-          {4, 6, 0},
-          {3, 7, 0}}},
-        {"all vertices on one pixel",
-         {5, 5, 0},
-         {5, 5, 0},
-         {5, 5, 0},
-         1,
-         {{5, 5, 0}}},
+         {{2, 2},
+          {3, 2},
+          {4, 2},
+          {5, 2},
+          {6, 2},
+          {7, 2},
+          {8, 2},
+          {2, 3},
+          {2, 4},
+          {2, 5},
+          {2, 6},
+          {2, 7},
+          {2, 8},
+          {7, 3},
+          {6, 4},
+          {5, 5},
+          {4, 6},
+          {3, 7}}},
+        {"all vertices on one pixel", {5, 5}, {5, 5}, {5, 5}, 1, {{5, 5}}},
         {"all vertices on one row",
-         {2, 5, 0},
-         {9, 5, 0},
-         {5, 5, 0},
+         {2, 5},
+         {9, 5},
+         {5, 5},
          8,
-         {{2, 5, 0},
-          {3, 5, 0},
-          {4, 5, 0},
-          {5, 5, 0},
-          {6, 5, 0},
-          {7, 5, 0},
-          {8, 5, 0},
-          {9, 5, 0}}},
+         {{2, 5}, {3, 5}, {4, 5}, {5, 5}, {6, 5}, {7, 5}, {8, 5}, {9, 5}}},
     };
     CHECK_EACH_CASE(exact_perimeter_cases, should_draw_exact_perimeter);
 
     static const triangleTestCases perimeter_shape_cases[] = {
-        {"obtuse", {0, 0, 0}, {15, 4, 0}, {4, 11, 0}},
-        {"thin", {1, 2, 0}, {14, 9, 0}, {2, 5, 0}},
+        {"obtuse", {0, 0}, {15, 4}, {4, 11}},
+        {"thin", {1, 2}, {14, 9}, {2, 5}},
         {"filling the framebuffer",
-         {0, 0, 0},
-         {TEST_WIDTH - 1, 0, 0},
-         {0, TEST_HEIGHT - 1, 0}},
+         {0, 0},
+         {TEST_WIDTH - 1, 0},
+         {0, TEST_HEIGHT - 1}},
     };
     CHECK_EACH_CASE(perimeter_shape_cases, should_draw_perimeter_shape);
 
     static const triangleTestCases triangle_outside_cases[] = {
-        {"first vertex at x = -1", {-1, 0, 0}, {5, 0, 0}, {0, 5, 0}},
-        {"second vertex at y = height",
-         {0, 0, 0},
-         {5, TEST_HEIGHT, 0},
-         {0, 5, 0}},
-        {"third vertex at x = width", {0, 0, 0}, {5, 0, 0}, {TEST_WIDTH, 5, 0}},
+        {"first vertex at x = -1", {-1, 0}, {5, 0}, {0, 5}},
+        {"second vertex at y = height", {0, 0}, {5, TEST_HEIGHT}, {0, 5}},
+        {"third vertex at x = width", {0, 0}, {5, 0}, {TEST_WIDTH, 5}},
     };
     CHECK_EACH_CASE(triangle_outside_cases, should_abort_perimeter_outside);
 
     static const filledTriangleTestCases filled_cases[] = {
         {"right angle at the top-left",
-         {1, 1, 0},
-         {14, 1, 0},
-         {1, 10, 0},
+         {1, 1},
+         {14, 1},
+         {1, 10},
          4,
-         {{3, 3, 0}, {7, 3, 0}, {5, 4, 0}, {3, 5, 0}},
+         {{3, 3}, {7, 3}, {5, 4}, {3, 5}},
          4,
-         {{14, 4, 0}, {14, 3, 0}, {12, 10, 0}, {13, 10, 0}}},
+         {{14, 4}, {14, 3}, {12, 10}, {13, 10}}},
         {"obtuse",
-         {0, 0, 0},
-         {15, 4, 0},
-         {4, 11, 0},
+         {0, 0},
+         {15, 4},
+         {4, 11},
          4,
-         {{3, 3, 0}, {9, 4, 0}, {6, 5, 0}, {4, 5, 0}},
+         {{3, 3}, {9, 4}, {6, 5}, {4, 5}},
          4,
-         {{8, 0, 0}, {10, 0, 0}, {13, 11, 0}, {15, 11, 0}}},
+         {{8, 0}, {10, 0}, {13, 11}, {15, 11}}},
         // Too thin for any pixel to be 1.5 px inside, but it has area 16, so
         // it still fills something.
         {"thin",
-         {1, 2, 0},
-         {14, 9, 0},
-         {2, 5, 0},
+         {1, 2},
+         {14, 9},
+         {2, 5},
          0,
-         {{0, 0, 0}},
+         {{0, 0}},
          3,
-         {{5, 2, 0}, {7, 2, 0}, {7, 9, 0}}},
+         {{5, 2}, {7, 2}, {7, 9}}},
     };
     CHECK_EACH_CASE(filled_cases, should_fill_triangle);
 
     static const triangleTestCases vertex_order_cases[] = {
-        {"right angle", {1, 1, 0}, {14, 1, 0}, {1, 10, 0}},
-        {"obtuse", {0, 0, 0}, {15, 4, 0}, {4, 11, 0}},
-        {"flat top", {2, 2, 0}, {13, 2, 0}, {7, 10, 0}},
-        {"flat bottom", {7, 1, 0}, {2, 10, 0}, {13, 10, 0}},
+        {"right angle", {1, 1}, {14, 1}, {1, 10}},
+        {"obtuse", {0, 0}, {15, 4}, {4, 11}},
+        {"flat top", {2, 2}, {13, 2}, {7, 10}},
+        {"flat bottom", {7, 1}, {2, 10}, {13, 10}},
     };
     CHECK_EACH_CASE(vertex_order_cases,
                     should_fill_same_pixels_in_any_vertex_order);
 
     static const sharedEdgeTestCases shared_edge_cases[] = {
-        {"shallow diagonal", {2, 2, 0}, {13, 8, 0}},
-        {"steep diagonal", {5, 0, 0}, {9, 11, 0}},
-        {"45° diagonal", {3, 1, 0}, {12, 10, 0}},
+        {"shallow diagonal", {2, 2}, {13, 8}},
+        {"steep diagonal", {5, 0}, {9, 11}},
+        {"45° diagonal", {3, 1}, {12, 10}},
     };
     CHECK_EACH_CASE(shared_edge_cases, should_leave_no_gap_on_shared_edge);
 
     static const triangleTestCases degenerate_cases[] = {
-        {"all vertices on one pixel", {5, 5, 0}, {5, 5, 0}, {5, 5, 0}},
-        {"all vertices on one row", {2, 5, 0}, {9, 5, 0}, {5, 5, 0}},
-        {"all vertices on one column", {4, 1, 0}, {4, 9, 0}, {4, 6, 0}},
-        {"all vertices on a diagonal", {1, 1, 0}, {7, 7, 0}, {4, 4, 0}},
-        {"two vertices equal", {2, 2, 0}, {2, 2, 0}, {10, 8, 0}},
+        {"all vertices on one pixel", {5, 5}, {5, 5}, {5, 5}},
+        {"all vertices on one row", {2, 5}, {9, 5}, {5, 5}},
+        {"all vertices on one column", {4, 1}, {4, 9}, {4, 6}},
+        {"all vertices on a diagonal", {1, 1}, {7, 7}, {4, 4}},
+        {"two vertices equal", {2, 2}, {2, 2}, {10, 8}},
     };
     CHECK_EACH_CASE(degenerate_cases, should_handle_degenerate_filled_triangle);
 
     CHECK_EACH_CASE(triangle_outside_cases,
                     should_abort_filled_triangle_outside);
+
+    static const triangleTestCases depth_triangles[] = {
+        {"right angle", {1, 1}, {14, 1}, {1, 10}},
+        {"obtuse", {0, 0}, {15, 4}, {4, 11}},
+        {"flat top", {2, 2}, {13, 2}, {7, 10}},
+        {"flat bottom", {7, 1}, {2, 10}, {13, 10}},
+        {"thin sliver", {1, 5}, {14, 5}, {8, 6}},
+    };
+    CHECK_EACH_CASE(depth_triangles, should_keep_the_nearest_surface);
+    CHECK_EACH_CASE(depth_triangles,
+                    should_fill_the_same_pixels_in_any_winding);
+
+    CHECK_EACH_CASE(degenerate_cases,
+                    should_draw_nothing_for_a_degenerate_triangle);
+    CHECK_EACH_CASE(triangle_outside_cases,
+                    should_abort_depth_triangle_outside);
+    CHECK_RUN(should_interpolate_depth_across_the_triangle);
 
     return CHECK_RESULT();
 }

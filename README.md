@@ -52,11 +52,21 @@ The canvas representation start at (0,0) at goes to top-left to bottom-right (x,
 
 2. **PPM output**: saves a framebuffer as a `.ppm` image file, to inspect a frame without a window.
 
-3. **Line drawing**: `Draw_Line` draws a straight line between two pixels with Bresenham's algorithm, stepping one pixel at a time along the longer axis using only integers.
+3. **Line drawing**: `Draw_Line` draws a straight line between two pixels with Bresenham's algorithm, stepping one pixel at a time along the longer axis using only integers. `Draw_TrianglePerimeter` outlines a triangle with three of them.
 
-4. **Window**: `main.c` is the only code that talks to SDL3. Every frame it copies the framebuffer into an SDL texture and shows it in a resizable window, scaled with letterboxing so the image keeps its aspect ratio.
+4. **Triangle filling**: `Draw_FilledTriangle` fills a triangle by scanlines. `Draw_FilledTriangleDepth` fills it with the z-buffer on: it walks the triangle's bounding box, keeps the pixels whose barycentric coordinates are all positive, and interpolates each pixel's depth from the three corners.
 
-Planned next: triangle rasterization, a 3D pipeline, audio analysis and Milkdrop-style feedback effects (see [docs/project-plan.md](docs/project-plan.md)).
+5. **Z-buffer**: the framebuffer stores a depth next to every pixel. `Framebuffer_PutPixelDepth` writes a pixel only when it is nearer than whatever is already there, so faces can be drawn in any order and the nearest one survives. `Framebuffer_Clear` resets colours and depths once per frame.
+
+6. **Meshes**: `Model_ParseWavefrontObj` reads the vertices and faces of a Wavefront OBJ file, splitting faces with more than three corners into a fan of triangles. `Model_FitToUnitBox` then centres the mesh and scales it uniformly into `[-1, 1]^3`, so models in any unit can be fed to the same camera.
+
+7. **Transformations**: `transform.h` provides 4x4 matrices -- scale, translation, rotation about each axis, and a right-handed perspective projection -- composed with `Mat4_Multiply` and applied with `Mat4_TransformPoint`, which also does the perspective divide. `main.c` chains them into one model-to-clip matrix per frame: the mesh is scaled, spun about y, tilted, pushed away from the camera and projected. Clip coordinates are mapped to pixels, and z becomes the depth the z-buffer sorts on.
+
+8. **Window**: `main.c` is the only code that talks to SDL3. Every frame it clears the framebuffer, draws the model and copies the result into an SDL texture, shown in a resizable window, scaled with letterboxing so the image keeps its aspect ratio. `W` toggles wireframe, `Esc` quits.
+
+Triangles that fall outside the viewport are skipped: the rasteriser requires on-screen corners and there is no clipping stage yet.
+
+Planned next: audio analysis (FFT) driving the scene, and Milkdrop-style feedback effects (see [docs/project-plan.md](docs/project-plan.md)).
 
 ## References
 - <https://en.wikipedia.org/wiki/MilkDrop>

@@ -17,7 +17,7 @@ enum { BENCH_WIDTH = 1024, BENCH_HEIGHT = 768, BENCH_REPEATS = 5 };
 
 static const Color RED = 0xFF0000;
 
-typedef void (*FillFunction)(Framebuffer *fb, Point p0, Point p1, Point p2,
+typedef void (*FillFunction)(Framebuffer *fb, Pixel p0, Pixel p1, Pixel p2,
                              Color color);
 
 // Every scenario runs once per algorithm listed here.
@@ -29,7 +29,7 @@ static const struct {
 };
 
 typedef struct {
-    Point p0, p1, p2;
+    Pixel p0, p1, p2;
 } Triangle;
 
 typedef struct {
@@ -118,8 +118,7 @@ static int should_fill_fast(const benchmarkCases *tc) {
 
 static void add(benchmarkCases *tc, int x0, int y0, int x1, int y1, int x2,
                 int y2) {
-    tc->triangles[tc->count++] =
-        (Triangle){{x0, y0, 0}, {x1, y1, 0}, {x2, y2, 0}};
+    tc->triangles[tc->count++] = (Triangle){{x0, y0}, {x1, y1}, {x2, y2}};
 }
 
 // A grid of right triangles `size` px wide, two per cell (each cell split
@@ -160,17 +159,13 @@ int main(int argc, char **argv) {
     static benchmarkCases cases[] = {
         // A bounding-box fill tests every pixel of the box; a triangle covers
         // at most half of it, slivers almost none.
-        {"half the screen (right angle)",
-         {{{0, 0, 0}, {1023, 0, 0}, {0, 767, 0}}},
-         1},
+        {"half the screen (right angle)", {{{0, 0}, {1023, 0}, {0, 767}}}, 1},
         {"large, general (split into flat halves)",
-         {{{100, 20, 0}, {1000, 300, 0}, {300, 750, 0}}},
+         {{{100, 20}, {1000, 300}, {300, 750}}},
          1},
-        {"flat top", {{{50, 50, 0}, {970, 50, 0}, {512, 720, 0}}}, 1},
-        {"flat bottom", {{{512, 50, 0}, {50, 720, 0}, {970, 720, 0}}}, 1},
-        {"thin diagonal sliver",
-         {{{0, 0, 0}, {1023, 767, 0}, {1015, 767, 0}}},
-         1},
+        {"flat top", {{{50, 50}, {970, 50}, {512, 720}}}, 1},
+        {"flat bottom", {{{512, 50}, {50, 720}, {970, 720}}}, 1},
+        {"thin diagonal sliver", {{{0, 0}, {1023, 767}, {1015, 767}}}, 1},
         {.name = "cube: 3 visible faces, 6 triangles"},
         {.name = "grid of 32 px triangles, full screen"},
         {.name = "grid of 4 px triangles, 256 x 256 area"},
