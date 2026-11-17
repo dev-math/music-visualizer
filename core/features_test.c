@@ -1,0 +1,263 @@
+#include "core/features.h"
+#include "tests/check.h"
+#include <math.h>
+#include <stdbool.h>
+#include <string.h>
+
+enum { RATE = 44100, N = FEATURES_WINDOW, BINS = FEATURES_WINDOW / 2 };
+
+// Not M_PI: that needs _XOPEN_SOURCE, which the -std=c17 build does not set.
+static const float PI = 3.14159265358979323846f;
+
+static void fill_sine(float *window, int count, float frequency,
+                      float amplitude) {
+    for (int i = 0; i < count; i++)
+        window[i] = amplitude * sinf(2.0f * PI * frequency * i / RATE);
+}
+
+// Which bin a frequency lands in: k = f * N / rate.
+static int bin_of(float frequency) {
+    return (int)lroundf(frequency * N / RATE);
+}
+
+static int loudest_bin(const float *magnitudes) {
+    int loudest = 0;
+    for (int k = 1; k < BINS; k++)
+        if (magnitudes[k] > magnitudes[loudest])
+            loudest = k;
+    return loudest;
+}
+
+typedef struct {
+    const char *name;
+    float frequency;
+} ToneCase;
+
+// A pure tone must show up in its own bin, and the leakage the Hann window
+// allows must stay in the immediate neighbours.
+static int should_put_a_tone_in_its_bin(const ToneCase *tc) {
+    float window[N];
+    float magnitudes[BINS];
+    fill_sine(window, N, tc->frequency, 0.5f);
+    Features_Spectrum(window, N, magnitudes);
+
+    int expected = bin_of(tc->frequency);
+    CHECK_AND_FAIL(loudest_bin(magnitudes) == expected);
+
+    float peak = magnitudes[expected];
+    CHECK_AND_FAIL(peak > 0.0f);
+    for (int k = 0; k < BINS; k++) {
+        if (k >= expected - 2 && k <= expected + 2)
+            continue;
+        CHECK_AND_FAIL(magnitudes[k] < peak * 0.05f);
+    }
+    return CHECK_RESULT();
+}
+
+static int should_put_a_constant_signal_in_bin_zero(void) {
+    float window[N];
+    float magnitudes[BINS];
+    for (int i = 0; i < N; i++)
+        window[i] = 1.0f;
+    Features_Spectrum(window, N, magnitudes);
+
+    CHECK(loudest_bin(magnitudes) == 0);
+    return CHECK_RESULT();
+}
+
+static int should_report_nothing_for_silence(void) {
+    float window[N] = {0};
+    float magnitudes[BINS];
+    Features_Spectrum(window, N, magnitudes);
+
+    for (int k = 0; k < BINS; k++)
+        CHECK_AND_FAIL(magnitudes[k] == 0.0f);
+    return CHECK_RESULT();
+}
+
+// Two tones at once must both survive: the transform is linear, so one loud
+// partial must not swallow the other.
+static int should_separate_two_tones(void) {
+    float window[N];
+    float magnitudes[BINS];
+    for (int i = 0; i < N; i++)
+        window[i] = 0.4f * sinf(2.0f * PI * 1000.0f * i / RATE) +
+                    0.4f * sinf(2.0f * PI * 8000.0f * i / RATE);
+    Features_Spectrum(window, N, magnitudes);
+
+    float low = magnitudes[bin_of(1000.0f)];
+    float high = magnitudes[bin_of(8000.0f)];
+    CHECK_AND_FAIL(low > 0.0f && high > 0.0f);
+    CHECK(fabsf(low - high) < low * 0.2f);
+    CHECK(magnitudes[bin_of(4000.0f)] < low * 0.05f);
+    return CHECK_RESULT();
+}
+
+static int should_scale_with_amplitude(void) {
+    float quiet[N], loud[N];
+    float quietMagnitudes[BINS], loudMagnitudes[BINS];
+    fill_sine(quiet, N, 1000.0f, 0.25f);
+    fill_sine(loud, N, 1000.0f, 0.50f);
+    Features_Spectrum(quiet, N, quietMagnitudes);
+    Features_Spectrum(loud, N, loudMagnitudes);
+
+    int bin = bin_of(1000.0f);
+    CHECK_AND_FAIL(quietMagnitudes[bin] > 0.0f);
+    float ratio = loudMagnitudes[bin] / quietMagnitudes[bin];
+    CHECK(fabsf(ratio - 2.0f) < 0.05f);
+    return CHECK_RESULT();
+}
+
+// The FFT only knows how to halve a power of two; anything else is a caller
+// bug, like an off-screen corner reaching the rasteriser.
+static int should_abort_on_a_bad_window_size(void) {
+    float window[N] = {0};
+    float magnitudes[BINS];
+    CHECK_ABORTS(Features_Spectrum(window, 1000, magnitudes));
+    CHECK_ABORTS(Features_Spectrum(window, 0, magnitudes));
+    return CHECK_RESULT();
+}
+
+typedef struct {
+    const char *name;
+    float frequency;
+    int loudBand; // 0 bass, 1 mid, 2 treble
+} BandCase;
+
+static float band_value(const AudioFeatures *f, int band) {
+    if (band == 0)
+        return f->bass;
+    return band == 1 ? f->mid : f->treble;
+}
+
+static int should_route_a_tone_to_its_band(const BandCase *tc) {
+    float window[N];
+    FeatureTracker tracker;
+    FeatureTracker_Init(&tracker);
+    fill_sine(window, N, tc->frequency, 0.5f);
+
+    AudioFeatures features = FeatureTracker_Update(&tracker, window, N, RATE);
+    float loud = band_value(&features, tc->loudBand);
+    CHECK_AND_FAIL(loud > 0.0f);
+    for (int band = 0; band < 3; band++) {
+        if (band == tc->loudBand)
+            continue;
+        CHECK(band_value(&features, band) < loud);
+    }
+    return CHECK_RESULT();
+}
+
+static int should_stay_quiet_without_sound(void) {
+    float window[N] = {0};
+    FeatureTracker tracker;
+    FeatureTracker_Init(&tracker);
+
+    for (int i = 0; i < FEATURES_HISTORY * 2; i++) {
+        AudioFeatures features =
+            FeatureTracker_Update(&tracker, window, N, RATE);
+        CHECK_AND_FAIL(features.bass == 0.0f);
+        CHECK_AND_FAIL(features.mid == 0.0f);
+        CHECK_AND_FAIL(features.treble == 0.0f);
+        CHECK_AND_FAIL(!features.beat);
+    }
+    return CHECK_RESULT();
+}
+
+// A hit after a quiet stretch is a beat. Holding that level is not: the
+// scene should fire once per hit, not every frame of a loud passage.
+static int should_fire_once_per_hit(void) {
+    float quiet[N], loud[N];
+    FeatureTracker tracker;
+    FeatureTracker_Init(&tracker);
+    fill_sine(quiet, N, 60.0f, 0.05f);
+    fill_sine(loud, N, 60.0f, 0.90f);
+
+    int beatsWhileQuiet = 0;
+    for (int i = 0; i < FEATURES_HISTORY; i++)
+        beatsWhileQuiet += FeatureTracker_Update(&tracker, quiet, N, RATE).beat;
+    CHECK(beatsWhileQuiet == 0);
+
+    AudioFeatures hit = FeatureTracker_Update(&tracker, loud, N, RATE);
+    CHECK(hit.beat);
+    CHECK(hit.beatStrength > 1.0f);
+
+    int beatsWhileHeld = 0;
+    for (int i = 0; i < 5; i++)
+        beatsWhileHeld += FeatureTracker_Update(&tracker, loud, N, RATE).beat;
+    CHECK(beatsWhileHeld == 0);
+    return CHECK_RESULT();
+}
+
+// Requirement 7: a beat has to reach the scene in well under a second. One
+// window is ~23 ms, so a hit must be visible on the very next frame.
+static int should_react_to_a_hit_immediately(void) {
+    float quiet[N], loud[N];
+    FeatureTracker tracker;
+    FeatureTracker_Init(&tracker);
+    fill_sine(quiet, N, 60.0f, 0.05f);
+    fill_sine(loud, N, 60.0f, 0.90f);
+
+    AudioFeatures last = {0};
+    for (int i = 0; i < FEATURES_HISTORY; i++)
+        last = FeatureTracker_Update(&tracker, quiet, N, RATE);
+    float quietBass = last.bass;
+
+    AudioFeatures hit = FeatureTracker_Update(&tracker, loud, N, RATE);
+    CHECK(hit.bass > quietBass * 2.0f);
+    return CHECK_RESULT();
+}
+
+static int should_keep_bands_inside_the_unit_range(void) {
+    float window[N];
+    FeatureTracker tracker;
+    FeatureTracker_Init(&tracker);
+    fill_sine(window, N, 60.0f, 1.0f);
+
+    for (int i = 0; i < 10; i++) {
+        AudioFeatures features =
+            FeatureTracker_Update(&tracker, window, N, RATE);
+        CHECK_AND_FAIL(features.bass >= 0.0f && features.bass < 1.0f);
+        CHECK_AND_FAIL(features.mid >= 0.0f && features.mid < 1.0f);
+        CHECK_AND_FAIL(features.treble >= 0.0f && features.treble < 1.0f);
+    }
+    return CHECK_RESULT();
+}
+
+// Without a track the app still has to animate, so the stand-in must move
+// and must stay in the same range as the real thing.
+static int should_animate_without_music(void) {
+    AudioFeatures first = Features_Idle(0.0f);
+    AudioFeatures later = Features_Idle(0.4f);
+
+    CHECK(first.bass != later.bass);
+    CHECK(first.bass >= 0.0f && first.bass < 1.0f);
+    CHECK(later.bass >= 0.0f && later.bass < 1.0f);
+    return CHECK_RESULT();
+}
+
+int main(void) {
+    static const ToneCase tones[] = {
+        {"440 Hz", 440.0f},
+        {"1 kHz", 1000.0f},
+        {"5 kHz", 5000.0f},
+    };
+    static const BandCase bands[] = {
+        {"60 Hz is bass", 60.0f, 0},
+        {"1 kHz is mid", 1000.0f, 1},
+        {"8 kHz is treble", 8000.0f, 2},
+    };
+
+    CHECK_EACH_CASE(tones, should_put_a_tone_in_its_bin);
+    CHECK_RUN(should_put_a_constant_signal_in_bin_zero);
+    CHECK_RUN(should_report_nothing_for_silence);
+    CHECK_RUN(should_separate_two_tones);
+    CHECK_RUN(should_scale_with_amplitude);
+    CHECK_RUN(should_abort_on_a_bad_window_size);
+    CHECK_EACH_CASE(bands, should_route_a_tone_to_its_band);
+    CHECK_RUN(should_stay_quiet_without_sound);
+    CHECK_RUN(should_fire_once_per_hit);
+    CHECK_RUN(should_react_to_a_hit_immediately);
+    CHECK_RUN(should_keep_bands_inside_the_unit_range);
+    CHECK_RUN(should_animate_without_music);
+    return CHECK_RESULT();
+}

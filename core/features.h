@@ -1,0 +1,59 @@
+#ifndef CORE_FEATURES_H
+#define CORE_FEATURES_H
+
+#include <stdbool.h>
+
+// What the music is doing right now, as numbers a scene can be driven by.
+// Pure arithmetic over a window of samples: no files, no devices, no SDL.
+
+// One analysis window: a power of two, about 23 ms at 44.1 kHz. Short enough
+// that a beat reaches the screen within a frame, long enough that the lowest
+// band still has a few cycles in it.
+enum { FEATURES_WINDOW = 1024 };
+
+// Band energies, compressed into [0, 1) by x / (1 + x), then smoothed with a
+// fast attack and a slow release so the scene snaps to a hit and eases back.
+typedef struct {
+    float bass;   // 20-250 Hz
+    float mid;    // 250-4000 Hz
+    float treble; // 4000-16000 Hz
+    // True only on the window where a beat starts, so a long loud passage is
+    // one beat and not fifty. beatStrength is how far over the recent average
+    // that window's energy was (1.0 = just over the threshold).
+    bool beat;
+    float beatStrength;
+} AudioFeatures;
+
+// About a second of windows: the running average a beat is measured against.
+enum { FEATURES_HISTORY = 43 };
+
+// Beat detection compares against recent history, so the caller keeps this
+// between frames. It allocates nothing, so it is a plain value: declare one,
+// initialise it, pass its address.
+typedef struct {
+    float energyHistory[FEATURES_HISTORY];
+    int nextSlot;
+    int historyCount;
+    float bass, mid, treble;
+    bool wasOverThreshold;
+} FeatureTracker;
+
+void FeatureTracker_Init(FeatureTracker *tracker);
+
+// Analyses one window of `count` samples (a power of two; anything else is a
+// caller bug and asserts) and advances the tracker by one window.
+AudioFeatures FeatureTracker_Update(FeatureTracker *tracker,
+                                    const float *window, int count,
+                                    int sampleRate);
+
+// Magnitude spectrum of one window: outMagnitudes receives count / 2 values,
+// where bin k covers frequency k * sampleRate / count. A Hann window is
+// applied first, so a tone between two bins leaks into its neighbours instead
+// of smearing across the whole spectrum. count must be a power of two >= 4.
+void Features_Spectrum(const float *window, int count, float *outMagnitudes);
+
+// The stand-in used when no track is playing: a slow sine pulse, so the app
+// still animates without music.
+AudioFeatures Features_Idle(float seconds);
+
+#endif
