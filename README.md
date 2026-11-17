@@ -77,7 +77,8 @@ flowchart TB
     subgraph visualizer["Visualizer"]
         direction TB
         main["<b>main.c</b><br/><i>[wiring]</i><br/>arguments, lifetimes, frame loop"]
-        core["<b>core/</b><br/><i>[scene · pipeline · features]</i><br/>the scene tree, the frame, FFT/bands/beats"]
+        core["<b>core/</b><br/><i>[scene · pipeline · plugin · features]</i><br/>scene tree, frame order, plugin contract, FFT"]
+        effects["<b>effects/</b><br/><i>[feedback · blur · palette]</i><br/>the Milkdrop pass over the previous frame"]
         draw["<b>draw/</b><br/><i>[framebuffer · raster · ppm]</i><br/>pixels, z-buffer, lines, triangles, PPM out"]
         mesh["<b>mesh/</b><br/><i>[model]</i><br/>Wavefront OBJ, fit to the unit box"]
         mathmod["<b>math/</b><br/><i>[vector · mat4]</i><br/>Vector2, Vector3f, 4x4 transforms"]
@@ -90,6 +91,9 @@ flowchart TB
     main --> draw
     main --> mesh
     main --> platform
+    main --> effects
+    effects --> core
+    effects --> draw
     core --> draw
     core --> mesh
     core --> mathmod
@@ -124,9 +128,14 @@ draws nothing.
 **`core/`** holds the composable primitives. `features.c` is pure arithmetic over a window of
 samples — FFT, band energies, beat detection — with no file, device or library behind it, so
 every claim about it is unit-testable against a synthetic signal. `scene.c` is the scene tree
-described below. `pipeline.c` is deliberately tiny: build the camera matrix, clear the frame,
-render the scene — the place where the stages of a frame are ordered, and where the image
-effects will slot in.
+described below. `plugin.c` is the extension contract and the chain that runs it. `pipeline.c`
+orders the stages of a frame and owns the two framebuffers the feedback loop needs — it knows
+how a frame is assembled, but not what the effects in it are.
+
+**`effects/`** is the Milkdrop pass: each effect is a plugin, and the frame is built by
+running them over the previous frame before the scene is drawn on top. It depends on `core`
+for the contract and `draw` for the pixels; nothing depends on it except `main.c`, which is
+where the chain is chosen.
 
 **`main.c`** holds no graphics at all: it checks the arguments, creates the model, the
 framebuffer and the window, runs the fixed-timestep loop, translates window events into app
@@ -199,29 +208,37 @@ is a value".
 
 ### Extending it: plugins
 
-The visual behaviour is meant to grow by *addition*, not by editing `core/`. The seam is a
-descriptor a plugin fills in and hands to the core:
+Visual behaviour grows by *addition*. The core owns a descriptor; anything that wants to take
+part fills one in and hands it over:
 
 ```c
 typedef struct {
     const char *name;
-    void *(*Create)(const PluginContext *context);
-    void  (*Render)(void *self, Framebuffer *fb, const FrameInfo *frame);
-    void  (*Destroy)(void *self);
+    void *(*Create)(int width, int height);   // its own state, or NULL on failure
+    void (*Render)(void *state, Framebuffer *fb, const FrameContext *frame);
+    void (*Destroy)(void *state);
 } Plugin;
 ```
 
-The core defines that struct, keeps a static table of the descriptors it was handed and calls
-them in order; it never includes a plugin's header and never knows a plugin's type. A new
-effect — feedback, blur, a palette, an alternative scene — is a new file that registers one
-descriptor, with no edit to the layers below it. Dependencies point inward: plugins are
-invited into our world, instead of the core reaching out into theirs. Registration is static
-at build time (one table, no `dlopen`), which keeps the sanitiser build, the tests and the
-distroless image unchanged; the descriptor is shaped so runtime loading could be added later
-without changing the plugins themselves.
+`PluginChain` holds one state per plugin and runs them in order, each seeing what the one
+before wrote. A plugin's state type is its own business — the core only ever holds the
+`void *` it was given back — and `core/plugin.c` includes no effect header. The one file that
+names the concrete effects is `effects/registry.c`, which hands the core an array of
+descriptors:
 
-The contract is not implemented yet: there is one visual, so there is nothing to choose
-between. It lands with the second one.
+```c
+const Plugin *const *Effects_Default(int *outCount);   // feedback, blur, palette
+```
+
+So a new effect is a new file plus one line in that registry, with nothing to change in the
+layers below. Dependencies point inward: plugins are invited into our world rather than us
+reaching into theirs. Registration is static at build time — one array, no `dlopen` — which
+keeps the sanitiser build, the tests and the distroless image exactly as they were; the
+descriptor is shaped so runtime loading could be added later without touching the plugins.
+
+`FrameContext` is what a plugin is told: the frame's `FrameParams` (time, audio, wireframe)
+and `previous`, the framebuffer holding the last frame. That is the whole interface, and it is
+why an effect can be tested on its own by handing it two framebuffers and a struct.
 
 ### Module APIs
 
@@ -239,7 +256,12 @@ between. It lands with the second one.
 | mesh | `mesh/model.h` | `Model`, `Face`, `FaceEdge`, `Model_ParseWavefrontObj`, `Model_FitToUnitBox`, `Model_Destroy` |
 | core | `core/features.h` | `AudioFeatures`, `FeatureTracker`, `FEATURES_WINDOW`, `FeatureTracker_Init/Update`, `Features_Spectrum`, `Features_Idle` |
 | core | `core/scene.h` | `SceneNode`, `ScenePose`, `SceneBinding`, `SceneCamera`, `FrameParams`, `SurfaceFunction`, `SceneNode_Pose`, `ScenePose_Transform`, `Scene_Render`, `SceneCamera_ViewProjection` |
-| core | `core/pipeline.h` | `Pipeline_RenderFrame` |
+| core | `core/plugin.h` | `Plugin`, `FrameContext`, `PluginChain`, `PluginChain_Create/Render/Destroy` |
+| core | `core/pipeline.h` | `Pipeline`, `Pipeline_Create`, `Pipeline_RenderFrame`, `Pipeline_Destroy` |
+| effects | `effects/feedback.h` | `FeedbackWarp`, `Feedback_Sample`, `Feedback_Apply`, `Feedback_WarpFor`, `Feedback_Plugin` |
+| effects | `effects/blur.h` | `Blur_Apply`, `Blur_Plugin` |
+| effects | `effects/palette.h` | `PALETTE_STEPS`, `Palette_Map`, `Palette_Advance`, `Palette_Plugin` |
+| effects | `effects/registry.h` | `Effects_Default` |
 
 Unit tests sit next to the code they cover (`draw/raster_test.c`, `math/mat4_test.c`, …);
 `tests/` holds the harness `check.h`, fixtures and end-to-end tests. Every test binary links
@@ -275,9 +297,24 @@ The canvas representation start at (0,0) at goes to top-left to bottom-right (x,
 
 12. **Reacting** (`core/scene.c`): the features go into `FrameParams`, and every node's binding table reads from it -- bass swells the mesh and pulls the camera back, a beat lifts the mesh and widens the lens, the mids lean the whole scene, the treble walks the model's palette and turns the ring. With no track given, `Features_Idle` supplies a slow sine instead, so the app still animates.
 
+13. **The Milkdrop pass** (`effects/`): before anything is drawn, the frame is built out of
+the one before it. `feedback.c` works out, for each pixel, where it came from in the previous
+frame — zoomed about the centre and turned a little — and samples that point bilinearly, then
+dims it; bass widens the zoom, the mids turn it and a beat kicks both, so the trail breathes
+with the music. `blur.c` softens the result with two three-tap passes, which is what turns a
+stack of sharp copies into a glow. `palette.c` re-tints the whole frame, stepping to the next
+tint on each beat. Then the scene is drawn on top, so fresh geometry stays sharp while the
+trail it leaves is what warps and fades.
+
+14. **The frame budget** (`core/pipeline.c`): the warp and the blur both touch every pixel,
+and measured at 1024x768 in the release build they cost 26 ms and 15 ms — 41 ms against the
+33 ms a 30 fps frame allows. At 512x384 the same chain costs about 10 ms, so that is the size
+the frame is rendered at, and SDL stretches it to a window twice as wide. Reduced-resolution
+feedback buffers are what Milkdrop does too. `make bench` re-measures both effects.
+
 Triangles that fall outside the viewport are skipped: the rasteriser requires on-screen corners and there is no clipping stage yet.
 
-Planned next: Milkdrop-style feedback effects -- zooming and rotating the previous frame, blur, decay and palettes (see [docs/project-plan.md](docs/project-plan.md)).
+Still missing: a clipping stage, so geometry may leave the viewport instead of being dropped (see [docs/project-plan.md](docs/project-plan.md)).
 
 ## References
 - <https://en.wikipedia.org/wiki/MilkDrop>
