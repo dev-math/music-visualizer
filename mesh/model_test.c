@@ -1,4 +1,4 @@
-#include "model.h"
+#include "mesh/model.h"
 #include "tests/check.h"
 #include <math.h>
 #include <stdlib.h>

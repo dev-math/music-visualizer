@@ -1,5 +1,5 @@
-#include "draw.h"
-#include "framebuffer.h"
+#include "draw/framebuffer_internal.h"
+#include "draw/raster.h"
 #include "tests/check.h"
 #include <stdlib.h>
 #include <time.h>

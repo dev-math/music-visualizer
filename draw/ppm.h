@@ -1,7 +1,7 @@
-#ifndef PPM_H
-#define PPM_H
+#ifndef DRAW_PPM_H
+#define DRAW_PPM_H
 
-#include "framebuffer.h"
+#include "draw/framebuffer.h"
 #include <stdio.h>
 
 // Writes fb to out as a binary PPM (P6): the header

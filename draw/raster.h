@@ -1,7 +1,7 @@
-#ifndef DRAW_H
-#define DRAW_H
+#ifndef DRAW_RASTER_H
+#define DRAW_RASTER_H
 
-#include "framebuffer.h"
+#include "draw/framebuffer.h"
 
 // A triangle corner ready to be rasterised: where it lands on the screen,
 // plus how far away it is. Smaller depth is nearer the camera.

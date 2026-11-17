@@ -1,5 +1,5 @@
-#include "framebuffer.h"
-#include "ppm.h"
+#include "draw/framebuffer_internal.h"
+#include "draw/ppm.h"
 #include "tests/check.h"
 #include <stdint.h>
 #include <stdlib.h>

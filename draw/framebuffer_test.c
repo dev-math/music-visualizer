@@ -1,4 +1,4 @@
-#include "framebuffer.h"
+#include "draw/framebuffer_internal.h"
 #include "tests/check.h"
 #include <limits.h>
 #include <math.h>

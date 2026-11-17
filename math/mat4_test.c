@@ -1,5 +1,5 @@
+#include "math/mat4.h"
 #include "tests/check.h"
-#include "transform.h"
 #include <math.h>
 
 // Rotations and the perspective divide go through sinf/cosf and a division,

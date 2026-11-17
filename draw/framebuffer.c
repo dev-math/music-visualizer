@@ -1,4 +1,4 @@
-#include "framebuffer.h"
+#include "draw/framebuffer_internal.h"
 #include <assert.h>
 #include <limits.h>
 #include <math.h>
@@ -99,4 +99,19 @@ bool Framebuffer_PutPixelDepth(Framebuffer *fb, Pixel p, float depth,
     fb->depth[index] = depth;
     fb->pixels[index] = color;
     return true;
+}
+
+int Framebuffer_Width(const Framebuffer *fb) {
+    assert(fb != NULL);
+    return fb->width;
+}
+
+int Framebuffer_Height(const Framebuffer *fb) {
+    assert(fb != NULL);
+    return fb->height;
+}
+
+const Color *Framebuffer_Pixels(const Framebuffer *fb) {
+    assert(fb != NULL && fb->pixels != NULL);
+    return fb->pixels;
 }

@@ -1,11 +1,7 @@
-#ifndef TRANSFORM_H
-#define TRANSFORM_H
+#ifndef MATH_MAT4_H
+#define MATH_MAT4_H
 
-// A point or direction in 3D space, in whatever space the caller is working
-// in (model, world or camera).
-typedef struct {
-    float x, y, z;
-} Vector3f;
+#include "math/vector.h"
 
 // A 4x4 transformation matrix, row-major: m[row][column]. Points are column
 // vectors, so a point is transformed as M * p and matrices compose right to

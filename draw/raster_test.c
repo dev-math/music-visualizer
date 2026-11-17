@@ -1,6 +1,6 @@
-#include "draw.h"
-#include "framebuffer.h"
-#include "ppm.h"
+#include "draw/framebuffer_internal.h"
+#include "draw/ppm.h"
+#include "draw/raster.h"
 #include "tests/check.h"
 #include <ctype.h>
 #include <limits.h>

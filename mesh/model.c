@@ -1,4 +1,4 @@
-#include "model.h"
+#include "mesh/model.h"
 #include <assert.h>
 #include <ctype.h>
 #include <math.h>

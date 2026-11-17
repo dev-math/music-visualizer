@@ -1,7 +1,7 @@
-#ifndef MODEL_H
-#define MODEL_H
+#ifndef MESH_MODEL_H
+#define MESH_MODEL_H
 
-#include "transform.h"
+#include "math/mat4.h"
 #include <stdbool.h>
 
 // One edge of a face: which entries of the model's arrays it uses, as
@@ -39,4 +39,4 @@ void Model_FitToUnitBox(Model *model);
 
 void Model_Destroy(Model *model);
 
-#endif // MODEL_H
+#endif // MESH_MODEL_H

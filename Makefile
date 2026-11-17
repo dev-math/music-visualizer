@@ -7,18 +7,25 @@ RELEASE_FLAGS := -O2 -DNDEBUG
 SDL_CFLAGS = $(shell pkg-config --cflags sdl3)
 SDL_LIBS = $(shell pkg-config --libs sdl3)
 
-# Sources live at the repo root. Unit tests sit next to the code (*_test.c);
-# tests/ holds higher-level tests. Both are kept out of the app build.
-APP_SRC := $(filter-out %_test.c,$(wildcard *.c))
-APP_HDR := $(wildcard *.h)
-LIB_SRC := $(filter-out main.c,$(APP_SRC))
-TEST_SRC := $(wildcard *_test.c tests/*_test.c)
-FORMAT_SRC := $(wildcard *.[ch] tests/*.[ch])
+# One folder per module (math, platform, draw, mesh, core), main.c at the root
+# as the wiring. Unit tests sit next to the code they cover (*_test.c); tests/
+# holds the harness and higher-level tests. SDL_SRC is the only file including
+# SDL headers; it and the entry point stay out of LIB_SRC, so every other
+# module also links into the test binaries, which build without SDL and run
+# headless.
+SDL_SRC := platform/window.c
+MAIN_SRC := main.c
+ALL_SRC := $(wildcard *.c */*.c)
+LIB_SRC := $(filter-out $(SDL_SRC) $(MAIN_SRC) %_test.c,$(ALL_SRC))
+APP_SRC := $(LIB_SRC) $(SDL_SRC) $(MAIN_SRC)
+APP_HDR := $(wildcard *.h */*.h)
+TEST_SRC := $(wildcard */*_test.c)
+FORMAT_SRC := $(wildcard *.[ch] */*.[ch])
 
 DEBUG_BIN := build/debug/visualizer
 RELEASE_BIN := build/release/visualizer
 TEST_BINS := $(TEST_SRC:%.c=build/%)
-BENCH_BINS := $(patsubst %.c,build/bench/%,$(wildcard *_benchmark_test.c))
+BENCH_BINS := $(patsubst %.c,build/bench/%,$(wildcard */*_benchmark_test.c))
 
 IMAGE_NAME := cg-visualizer
 
@@ -121,11 +128,11 @@ sdl3-check:
 
 $(DEBUG_BIN): $(APP_SRC) $(APP_HDR) | sdl3-check format
 	@mkdir -p $(@D)
-	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) $(SDL_CFLAGS) -o $@ $(APP_SRC) $(SDL_LIBS) -lm
+	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) -I. $(SDL_CFLAGS) -o $@ $(APP_SRC) $(SDL_LIBS) -lm
 
 $(RELEASE_BIN): $(APP_SRC) $(APP_HDR) | sdl3-check
 	@mkdir -p $(@D)
-	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) $(SDL_CFLAGS) -o $@ $(APP_SRC) $(SDL_LIBS) -lm
+	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) -I. $(SDL_CFLAGS) -o $@ $(APP_SRC) $(SDL_LIBS) -lm
 
 # Tests link the non-main sources without SDL, so they run headless.
 # _POSIX_C_SOURCE exposes fork/waitpid under -std=c17 for CHECK_ABORTS.

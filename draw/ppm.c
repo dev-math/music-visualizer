@@ -1,4 +1,5 @@
-#include "ppm.h"
+#include "draw/ppm.h"
+#include "draw/framebuffer_internal.h"
 #include <assert.h>
 
 // Shifts and masks work on the value, not its memory layout, so the bytes
