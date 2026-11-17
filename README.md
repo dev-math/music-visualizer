@@ -77,7 +77,7 @@ flowchart TB
     subgraph visualizer["Visualizer"]
         direction TB
         main["<b>main.c</b><br/><i>[wiring]</i><br/>arguments, lifetimes, frame loop"]
-        core["<b>core/</b><br/><i>[pipeline · features]</i><br/>composes a frame; FFT, bands and beats"]
+        core["<b>core/</b><br/><i>[scene · pipeline · features]</i><br/>the scene tree, the frame, FFT/bands/beats"]
         draw["<b>draw/</b><br/><i>[framebuffer · raster · ppm]</i><br/>pixels, z-buffer, lines, triangles, PPM out"]
         mesh["<b>mesh/</b><br/><i>[model]</i><br/>Wavefront OBJ, fit to the unit box"]
         mathmod["<b>math/</b><br/><i>[vector · mat4]</i><br/>Vector2, Vector3f, 4x4 transforms"]
@@ -121,17 +121,67 @@ without a window. It knows about pixels and depth, never about meshes, cameras o
 `[-1, 1]^3` so any model in any unit can face the same camera. It is pure data handling: it
 draws nothing.
 
-**`core/`** is the composition point. `features.c` is pure arithmetic over a window of
+**`core/`** holds the composable primitives. `features.c` is pure arithmetic over a window of
 samples — FFT, band energies, beat detection — with no file, device or library behind it, so
-every claim about it is unit-testable against a synthetic signal. `pipeline.c` turns "a model,
-a time, a wireframe flag and what the music is doing" into a finished frame by chaining
-`math`, `mesh` and `draw`. The scene (camera distance, spin, palette, how far a beat moves
-things) lives here, because this is the layer that decides how the primitives below are
-combined.
+every claim about it is unit-testable against a synthetic signal. `scene.c` is the scene tree
+described below. `pipeline.c` is deliberately tiny: build the camera matrix, clear the frame,
+render the scene — the place where the stages of a frame are ordered, and where the image
+effects will slot in.
 
 **`main.c`** holds no graphics at all: it checks the arguments, creates the model, the
 framebuffer and the window, runs the fixed-timestep loop, translates window events into app
 state and destroys everything in order.
+
+### The scene primitive
+
+A scene is a **tree of nodes**, and it is data: the caller owns every node and every binding,
+normally as static arrays, so `core/scene.c` allocates nothing and frees nothing. Rendering
+never writes to a node, which is what lets a whole scene be declared `static const`.
+
+A node carries a resting pose (position, rotation, scale), optional content, and children.
+Each node's transform is multiplied into its parent's, so **driving a parent moves everything
+beneath it** — that is what makes the primitive compose rather than just hold a list:
+
+```
+root  (leans with the mids)
+├─ mesh     SCENE_NODE_MODEL    - the OBJ file, swelling with the bass
+└─ ring     SCENE_NODE_SURFACE  - a function, turning against the mids
+```
+
+Three kinds of node exist. `SCENE_NODE_GROUP` has no geometry of its own and is there purely
+for the transform its children inherit. `SCENE_NODE_MODEL` draws a mesh from the OBJ loader.
+`SCENE_NODE_SURFACE` holds a **function instead of geometry** — `Vector3f (*)(float u, float
+v, const FrameParams *)`, evaluated over a `columns x rows` grid and emitted straight to the
+rasteriser as two triangles per cell, with no mesh in between and no allocation. Because the
+frame's parameters are in scope, the shape itself can move: the ring in the demo scene is a
+cylinder whose radius ripples with the bass.
+
+### Binding the music to the scene
+
+Audio reaches the scene as **data, not code**. A node holds a table of bindings, each one
+wiring a number the analysis produces to a parameter of that node:
+
+```c
+value = offset + gain * source
+```
+
+```c
+static const SceneBinding MESH_BINDINGS[] = {
+    {SCENE_SOURCE_BASS,    SCENE_TARGET_SCALE_XYZ,  0.5f, 0.9f},
+    {SCENE_SOURCE_BEAT,    SCENE_TARGET_POSITION_Y, 0.25f, 0.0f},
+    {SCENE_SOURCE_SECONDS, SCENE_TARGET_ROTATION_Y, 0.6f, 0.0f},
+};
+```
+
+The sources are `SECONDS`, `BASS`, `MID`, `TREBLE`, `BEAT` (1 on the window a beat starts) and
+`BEAT_STRENGTH`; the targets are the scale, rotation and position axes. Bindings are applied
+in order over the resting pose, so a later one wins, and retuning the look means editing a
+table. The camera is driven by the same kind of table through `SceneCameraBinding`, with its
+own targets (distance, tilt, field of view), so the bass can pull the camera back and a beat
+widen the lens.
+
+When a table cannot express something, a node can set an `Animate` callback instead. It runs
+after the bindings and sees what they wrote, so it extends them rather than fighting them.
 
 ### Blackboxes
 
@@ -188,6 +238,7 @@ between. It lands with the second one.
 | draw | `draw/ppm.h` | `PPM_Write` |
 | mesh | `mesh/model.h` | `Model`, `Face`, `FaceEdge`, `Model_ParseWavefrontObj`, `Model_FitToUnitBox`, `Model_Destroy` |
 | core | `core/features.h` | `AudioFeatures`, `FeatureTracker`, `FEATURES_WINDOW`, `FeatureTracker_Init/Update`, `Features_Spectrum`, `Features_Idle` |
+| core | `core/scene.h` | `SceneNode`, `ScenePose`, `SceneBinding`, `SceneCamera`, `FrameParams`, `SurfaceFunction`, `SceneNode_Pose`, `ScenePose_Transform`, `Scene_Render`, `SceneCamera_ViewProjection` |
 | core | `core/pipeline.h` | `Pipeline_RenderFrame` |
 
 Unit tests sit next to the code they cover (`draw/raster_test.c`, `math/mat4_test.c`, …);
@@ -212,7 +263,7 @@ The canvas representation start at (0,0) at goes to top-left to bottom-right (x,
 
 6. **Meshes** (`mesh/model.c`): `Model_ParseWavefrontObj` reads the vertices and faces of a Wavefront OBJ file, splitting faces with more than three corners into a fan of triangles. `Model_FitToUnitBox` then centres the mesh and scales it uniformly into `[-1, 1]^3`, so models in any unit can be fed to the same camera.
 
-7. **Transformations** (`math/mat4.c`): `math/mat4.h` provides 4x4 matrices -- scale, translation, rotation about each axis, and a right-handed perspective projection -- composed with `Mat4_Multiply` and applied with `Mat4_TransformPoint`, which also does the perspective divide. `core/pipeline.c` chains them into one model-to-clip matrix per frame: the mesh is scaled, spun about y, tilted, pushed away from the camera and projected. Clip coordinates are mapped to pixels, and z becomes the depth the z-buffer sorts on.
+7. **Transformations** (`math/mat4.c`): `math/mat4.h` provides 4x4 matrices -- scale, translation, rotation about each axis, and a right-handed perspective projection -- composed with `Mat4_Multiply` and applied with `Mat4_TransformPoint`, which also does the perspective divide. `core/scene.c` chains them per node: each pose becomes one matrix, multiplied into its parent's and then into the camera's view-projection. Clip coordinates are mapped to pixels, and z becomes the depth the z-buffer sorts on.
 
 8. **Window** (`platform/window.c`): the only code that talks to SDL3. `main.c` runs a fixed-timestep loop that asks `Pipeline_RenderFrame` for a frame and hands the resulting pixels to `Window_Present`, which copies them into an SDL texture shown in a resizable window, scaled with letterboxing so the image keeps its aspect ratio. `W` toggles wireframe, `Esc` quits.
 
@@ -222,7 +273,7 @@ The canvas representation start at (0,0) at goes to top-left to bottom-right (x,
 
 11. **Listening** (`core/features.c`): each frame takes the 1024 samples around the playback cursor (~23 ms), fades their ends with a Hann window and runs a radix-2 FFT. Bin *k* covers *k × 44100 / 1024* Hz, so the magnitudes are summed into bass (20-250 Hz), mid (250-4000) and treble (4000-16000), squared into energies and squeezed into 0..1. A window whose bass energy stands 1.5× above the last second of windows is a beat, and only the first such window counts, so a loud passage fires once instead of every frame.
 
-12. **Reacting** (`core/pipeline.c`): bass scales the model, a beat adds a kick that decays over ~0.3 s, mid drives the spin and treble walks the palette. With no track given, `Features_Idle` supplies a slow sine instead, so the app still animates.
+12. **Reacting** (`core/scene.c`): the features go into `FrameParams`, and every node's binding table reads from it -- bass swells the mesh and pulls the camera back, a beat lifts the mesh and widens the lens, the mids lean the whole scene, the treble walks the model's palette and turns the ring. With no track given, `Features_Idle` supplies a slow sine instead, so the app still animates.
 
 Triangles that fall outside the viewport are skipped: the rasteriser requires on-screen corners and there is no clipping stage yet.
 
