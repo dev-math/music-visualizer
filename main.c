@@ -1,7 +1,10 @@
+#include "core/features.h"
 #include "core/pipeline.h"
 #include "draw/framebuffer.h"
 #include "mesh/model.h"
 #include "platform/clock.h"
+#include "platform/decoder.h"
+#include "platform/speaker.h"
 #include "platform/window.h"
 #include <stdbool.h>
 #include <stdio.h>
@@ -11,32 +14,36 @@ static const int HEIGHT = 768;
 static const int FPS = 30;
 static const double MS_PER_UPDATE = 1000.0 / FPS;
 
-int main(int argc, char **argv) {
-    if (argc != 2) {
-        fprintf(stderr, "ERROR: usage %s obj/model.obj\n", argv[0]);
-        return -1;
-    }
+// Everything the frame loop reads: the mesh, the music (empty when none was
+// given) and the beat history the features are measured against.
+typedef struct {
+    Model model;
+    AudioTrack track;
+    FeatureTracker tracker;
+    bool hasAudio;
+} Scene;
 
-    Model m;
-    if (!Model_ParseWavefrontObj(argv[1], &m)) {
-        return -1;
-    }
-    Model_FitToUnitBox(&m);
+// The window of samples under the playback cursor, or the sine stand-in when
+// there is no track: either way the pipeline gets the same kind of numbers.
+static AudioFeatures listen(Scene *scene, float seconds) {
+    if (!scene->hasAudio)
+        return Features_Idle(seconds);
 
-    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
-    if (fb == NULL) {
-        Model_Destroy(&m);
-        return -1;
-    }
+    Speaker_Feed(&scene->track);
+    int played = Speaker_PlayedSamples();
+    if (played + FEATURES_WINDOW > scene->track.sampleCount)
+        return Features_Idle(seconds);
 
-    if (!Window_Open("cg-project", Framebuffer_Width(fb),
-                     Framebuffer_Height(fb))) {
-        Window_Close();
-        Framebuffer_Destroy(fb);
-        Model_Destroy(&m);
-        return -1;
-    }
+    return FeatureTracker_Update(&scene->tracker, scene->track.samples + played,
+                                 FEATURES_WINDOW, scene->track.sampleRate);
+}
 
+static void scene_destroy(Scene *scene) {
+    AudioTrack_Destroy(&scene->track);
+    Model_Destroy(&scene->model);
+}
+
+static void run(Scene *scene, Framebuffer *fb) {
     bool running = true;
     bool wireframe = false;
     double previous = Clock_Seconds();
@@ -66,11 +73,47 @@ int main(int argc, char **argv) {
             lag -= MS_PER_UPDATE;
         }
 
-        Pipeline_RenderFrame(fb, &m, seconds, wireframe);
+        AudioFeatures features = listen(scene, seconds);
+        Pipeline_RenderFrame(fb, &scene->model, seconds, wireframe, &features);
         Window_Present(Framebuffer_Pixels(fb));
     }
+}
 
+int main(int argc, char **argv) {
+    if (argc < 2 || argc > 3) {
+        fprintf(stderr, "ERROR: usage %s model.obj [track.mp3]\n", argv[0]);
+        return -1;
+    }
+
+    Scene scene = {0};
+    FeatureTracker_Init(&scene.tracker);
+    if (!Model_ParseWavefrontObj(argv[1], &scene.model))
+        return -1;
+    Model_FitToUnitBox(&scene.model);
+
+    // Without music the visuals still run, on Features_Idle: a demo should
+    // not die because an audio device is missing.
+    scene.hasAudio = argc == 3 && Decoder_LoadTrack(argv[2], &scene.track) &&
+                     Speaker_Open(scene.track.sampleRate);
+
+    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
+    if (fb == NULL) {
+        scene_destroy(&scene);
+        return -1;
+    }
+
+    if (!Window_Open("cg-project", Framebuffer_Width(fb),
+                     Framebuffer_Height(fb))) {
+        Window_Close();
+        Framebuffer_Destroy(fb);
+        scene_destroy(&scene);
+        return -1;
+    }
+
+    run(&scene, fb);
+
+    Speaker_Close();
     Window_Close();
     Framebuffer_Destroy(fb);
-    Model_Destroy(&m);
+    scene_destroy(&scene);
 }

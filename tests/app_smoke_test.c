@@ -24,7 +24,8 @@ static const int POLL_MS = 10;
 typedef struct {
     const char *name;
     int signal;
-    int run_ms; // how long the main loop runs before the quit request
+    int run_ms;        // how long the main loop runs before the quit request
+    const char *track; // NULL runs without music, on the idle animation
 } SmokeCase;
 
 static void sleep_ms(int ms) {
@@ -72,7 +73,11 @@ static int should_exit_cleanly_on_quit(const SmokeCase *c) {
     CHECK_AND_FAIL(pid != -1);
     if (pid == 0) {
         setenv("SDL_VIDEO_DRIVER", "dummy", 1);
-        execl(APP_BIN, APP_BIN, MODEL, (char *)NULL);
+        setenv("SDL_AUDIO_DRIVER", "dummy", 1);
+        if (c->track != NULL)
+            execl(APP_BIN, APP_BIN, MODEL, c->track, (char *)NULL);
+        else
+            execl(APP_BIN, APP_BIN, MODEL, (char *)NULL);
         perror(APP_BIN);
         _exit(127);
     }
@@ -103,11 +108,17 @@ int main(void) {
     // The dummy driver presents through SDL's software renderer. The offscreen
     // driver goes through EGL/Mesa instead, whose leaks LeakSanitizer reports
     // (with unresolvable stacks) and would fail every run.
+    // The dummy audio driver consumes the queue without a sound card, so
+    // decoding, playback bookkeeping and the FFT all run here too.
     SmokeCase cases[] = {
         {.name = "SIGTERM right after startup", .signal = SIGTERM, .run_ms = 0},
         {.name = "SIGINT after running a while",
          .signal = SIGINT,
          .run_ms = 500},
+        {.name = "playing a track",
+         .signal = SIGTERM,
+         .run_ms = 500,
+         .track = "tests/fixtures/tone440.mp3"},
     };
     CHECK_EACH_CASE(cases, should_exit_cleanly_on_quit);
     return CHECK_RESULT();

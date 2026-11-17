@@ -1,7 +1,6 @@
 #include "core/pipeline.h"
 #include "draw/raster.h"
 #include "math/mat4.h"
-#include <math.h>
 
 // Camera looking down -z at a model that Model_FitToUnitBox has put inside
 // [-1, 1]^3. CAMERA_DISTANCE is far enough that the whole box stays within
@@ -14,10 +13,12 @@ static const float FAR_PLANE = 100.0f;
 static const float SPIN_PER_SECOND = 0.6f;
 static const float TILT = 0.35f;
 
-// Stands in for the audio until the FFT lands: the scale that will later be
-// driven by the bass is driven by a sine wave for now.
-static const float PULSE_DEPTH = 0.12f;
-static const float PULSE_PER_SECOND = 2.0f;
+// How far the music is allowed to move the scene. The bass swells the model,
+// a beat adds a kick on top of that, and the mids push the spin along: all
+// of it tuned by eye, so these are the numbers to turn.
+static const float BASS_SWELL = 0.25f;
+static const float BEAT_KICK = 0.35f;
+static const float MID_SPIN = 1.5f;
 
 // A colour per triangle so the faces can be told apart. This is a flat
 // palette, not lighting: shading comes with the illumination model later.
@@ -29,14 +30,16 @@ static const Color WIREFRAME_COLOR = 0x00FF66;
 
 // Model -> world -> camera -> clip, as one matrix. Read right to left: the
 // model is scaled, spun about y, tilted, pushed away from the camera and
-// finally projected.
-static Mat4 scene_transform(int width, int height, float seconds) {
-    float pulse = 1.0f + PULSE_DEPTH * sinf(seconds * PULSE_PER_SECOND);
+// finally projected. The music only changes how much of each.
+static Mat4 scene_transform(int width, int height, float seconds,
+                            const AudioFeatures *features) {
+    float swell = 1.0f + BASS_SWELL * features->bass +
+                  BEAT_KICK * (features->beat ? 1.0f : 0.0f);
+    float spin = seconds * SPIN_PER_SECOND * (1.0f + MID_SPIN * features->mid);
 
-    Mat4 model =
-        Mat4_Multiply(Mat4_RotationX(TILT),
-                      Mat4_Multiply(Mat4_RotationY(seconds * SPIN_PER_SECOND),
-                                    Mat4_Scale(pulse, pulse, pulse)));
+    Mat4 model = Mat4_Multiply(
+        Mat4_RotationX(TILT),
+        Mat4_Multiply(Mat4_RotationY(spin), Mat4_Scale(swell, swell, swell)));
     Mat4 view = Mat4_Translation(0, 0, -CAMERA_DISTANCE);
     Mat4 projection = Mat4_Perspective(FIELD_OF_VIEW, (float)width / height,
                                        NEAR_PLANE, FAR_PLANE);
@@ -62,7 +65,7 @@ static bool vertex_is_on_screen(Vertex v, int width, int height) {
 // Triangles that fall outside the viewport are skipped: the rasteriser
 // requires on-screen corners and there is no clipping stage yet.
 static void draw_model(Framebuffer *fb, const Model *m, Mat4 transform,
-                       bool wireframe) {
+                       bool wireframe, int paletteShift) {
     int width = Framebuffer_Width(fb);
     int height = Framebuffer_Height(fb);
 
@@ -86,17 +89,22 @@ static void draw_model(Framebuffer *fb, const Model *m, Mat4 transform,
             Draw_TrianglePerimeter(fb, a.position, b.position, c.position,
                                    WIREFRAME_COLOR);
         } else {
-            Draw_FilledTriangleDepth(fb, a, b, c,
-                                     FACE_PALETTE[i % FACE_PALETTE_SIZE]);
+            Draw_FilledTriangleDepth(
+                fb, a, b, c,
+                FACE_PALETTE[(i + paletteShift) % FACE_PALETTE_SIZE]);
         }
     }
 }
 
 void Pipeline_RenderFrame(Framebuffer *fb, const Model *model, float seconds,
-                          bool wireframe) {
+                          bool wireframe, const AudioFeatures *features) {
+    // Treble walks the palette, so bright passages change the colours
+    // without touching the geometry.
+    int paletteShift = (int)(features->treble * FACE_PALETTE_SIZE);
+
     Framebuffer_Clear(fb, BLACK);
-    draw_model(
-        fb, model,
-        scene_transform(Framebuffer_Width(fb), Framebuffer_Height(fb), seconds),
-        wireframe);
+    draw_model(fb, model,
+               scene_transform(Framebuffer_Width(fb), Framebuffer_Height(fb),
+                               seconds, features),
+               wireframe, paletteShift);
 }
