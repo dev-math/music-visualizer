@@ -1,11 +1,13 @@
 #include "core/features.h"
 #include "core/pipeline.h"
+#include "core/scene.h"
 #include "draw/framebuffer.h"
 #include "mesh/model.h"
 #include "platform/clock.h"
 #include "platform/decoder.h"
 #include "platform/speaker.h"
 #include "platform/window.h"
+#include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
 
@@ -14,6 +16,81 @@ static const int HEIGHT = 768;
 static const int FPS = 30;
 static const double MS_PER_UPDATE = 1000.0 / FPS;
 
+// The demo scene, as data. Every number the music touches is in one of these
+// tables, so retuning the look means editing them and nothing else.
+
+// The mesh swells with the bass and hops on a beat.
+static const SceneBinding MESH_BINDINGS[] = {
+    {SCENE_SOURCE_BASS, SCENE_TARGET_SCALE_XYZ, 0.5f, 0.9f},
+    {SCENE_SOURCE_BEAT, SCENE_TARGET_POSITION_Y, 0.25f, 0.0f},
+    {SCENE_SOURCE_SECONDS, SCENE_TARGET_ROTATION_Y, 0.6f, 0.0f},
+};
+
+// The ring around it turns the other way, pushed along by the mids.
+static const SceneBinding RING_BINDINGS[] = {
+    {SCENE_SOURCE_SECONDS, SCENE_TARGET_ROTATION_Y, -0.35f, 0.0f},
+    {SCENE_SOURCE_TREBLE, SCENE_TARGET_ROTATION_Z, 0.4f, 0.0f},
+};
+
+// The whole scene leans with the mids, which moves mesh and ring together:
+// that is the point of hanging them off one parent.
+static const SceneBinding ROOT_BINDINGS[] = {
+    {SCENE_SOURCE_MID, SCENE_TARGET_ROTATION_Z, 0.25f, 0.0f},
+};
+
+// Bass pulls the camera back, so a loud passage opens the frame up, and a
+// beat widens the lens for one window.
+static const SceneCameraBinding CAMERA_BINDINGS[] = {
+    {SCENE_SOURCE_BASS, SCENE_CAMERA_DISTANCE, 1.5f, 5.5f},
+    {SCENE_SOURCE_BEAT, SCENE_CAMERA_FIELD_OF_VIEW, 0.15f, 1.0f},
+};
+
+static const SceneCamera CAMERA = {.distance = 5.5f,
+                                   .tilt = 0.35f,
+                                   .fieldOfView = 1.0f,
+                                   .bindings = CAMERA_BINDINGS,
+                                   .bindingCount = 2};
+
+// A cylinder of standing waves: the bass deepens the ripple and time moves it
+// around, so the geometry itself breathes rather than just being scaled.
+static Vector3f ripple(float u, float v, const FrameParams *params) {
+    float angle = u * 6.2831853f;
+    float wave = sinf(v * 9.4247780f + params->seconds * 2.0f);
+    float radius = 1.6f + wave * (0.08f + 0.45f * params->audio.bass);
+    return (Vector3f){radius * cosf(angle), (v - 0.5f) * 2.0f,
+                      radius * sinf(angle)};
+}
+
+static SceneNode sceneChildren[2];
+static SceneNode sceneRoot;
+
+// The mesh arrives at runtime, so the tree is wired up once at startup.
+static const SceneNode *build_scene(const Model *model) {
+    sceneChildren[0] = (SceneNode){.name = "mesh",
+                                   .kind = SCENE_NODE_MODEL,
+                                   .rest = SCENE_POSE_REST,
+                                   .bindings = MESH_BINDINGS,
+                                   .bindingCount = 3,
+                                   .model = model};
+    sceneChildren[1] = (SceneNode){.name = "ring",
+                                   .kind = SCENE_NODE_SURFACE,
+                                   .rest = SCENE_POSE_REST,
+                                   .bindings = RING_BINDINGS,
+                                   .bindingCount = 2,
+                                   .surface = ripple,
+                                   .surfaceColumns = 64,
+                                   .surfaceRows = 12,
+                                   .color = 0x0B486B};
+    sceneRoot = (SceneNode){.name = "root",
+                            .kind = SCENE_NODE_GROUP,
+                            .rest = SCENE_POSE_REST,
+                            .bindings = ROOT_BINDINGS,
+                            .bindingCount = 1,
+                            .children = sceneChildren,
+                            .childCount = 2};
+    return &sceneRoot;
+}
+
 // Everything the frame loop reads: the mesh, the music (empty when none was
 // given) and the beat history the features are measured against.
 typedef struct {
@@ -21,34 +98,34 @@ typedef struct {
     AudioTrack track;
     FeatureTracker tracker;
     bool hasAudio;
-} Scene;
+} Show;
 
 // The window of samples under the playback cursor, or the sine stand-in when
-// there is no track: either way the pipeline gets the same kind of numbers.
-static AudioFeatures listen(Scene *scene, float seconds) {
-    if (!scene->hasAudio)
+// there is no track: either way the scene gets the same kind of numbers.
+static AudioFeatures listen(Show *show, float seconds) {
+    if (!show->hasAudio)
         return Features_Idle(seconds);
 
-    Speaker_Feed(&scene->track);
+    Speaker_Feed(&show->track);
     int played = Speaker_PlayedSamples();
-    if (played + FEATURES_WINDOW > scene->track.sampleCount)
+    if (played + FEATURES_WINDOW > show->track.sampleCount)
         return Features_Idle(seconds);
 
-    return FeatureTracker_Update(&scene->tracker, scene->track.samples + played,
-                                 FEATURES_WINDOW, scene->track.sampleRate);
+    return FeatureTracker_Update(&show->tracker, show->track.samples + played,
+                                 FEATURES_WINDOW, show->track.sampleRate);
 }
 
-static void scene_destroy(Scene *scene) {
-    AudioTrack_Destroy(&scene->track);
-    Model_Destroy(&scene->model);
+static void show_destroy(Show *show) {
+    AudioTrack_Destroy(&show->track);
+    Model_Destroy(&show->model);
 }
 
-static void run(Scene *scene, Framebuffer *fb) {
+static void run(Show *show, Framebuffer *fb) {
+    const SceneNode *root = build_scene(&show->model);
     bool running = true;
-    bool wireframe = false;
+    FrameParams params = {0};
     double previous = Clock_Seconds();
     double lag = 0.0;
-    float seconds = 0.0f;
 
     while (running) {
         double current = Clock_Seconds();
@@ -64,17 +141,17 @@ static void run(Scene *scene, Framebuffer *fb) {
             }
             if (event.type == WINDOW_EVENT_KEY_DOWN &&
                 event.key == WINDOW_KEY_W) {
-                wireframe = !wireframe;
+                params.wireframe = !params.wireframe;
             }
         }
 
         while (lag >= MS_PER_UPDATE) {
-            seconds += (float)(MS_PER_UPDATE / 1000.0);
+            params.seconds += (float)(MS_PER_UPDATE / 1000.0);
             lag -= MS_PER_UPDATE;
         }
 
-        AudioFeatures features = listen(scene, seconds);
-        Pipeline_RenderFrame(fb, &scene->model, seconds, wireframe, &features);
+        params.audio = listen(show, params.seconds);
+        Pipeline_RenderFrame(fb, root, &CAMERA, &params);
         Window_Present(Framebuffer_Pixels(fb));
     }
 }
@@ -85,20 +162,20 @@ int main(int argc, char **argv) {
         return -1;
     }
 
-    Scene scene = {0};
-    FeatureTracker_Init(&scene.tracker);
-    if (!Model_ParseWavefrontObj(argv[1], &scene.model))
+    Show show = {0};
+    FeatureTracker_Init(&show.tracker);
+    if (!Model_ParseWavefrontObj(argv[1], &show.model))
         return -1;
-    Model_FitToUnitBox(&scene.model);
+    Model_FitToUnitBox(&show.model);
 
     // Without music the visuals still run, on Features_Idle: a demo should
     // not die because an audio device is missing.
-    scene.hasAudio = argc == 3 && Decoder_LoadTrack(argv[2], &scene.track) &&
-                     Speaker_Open(scene.track.sampleRate);
+    show.hasAudio = argc == 3 && Decoder_LoadTrack(argv[2], &show.track) &&
+                    Speaker_Open(show.track.sampleRate);
 
     Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
     if (fb == NULL) {
-        scene_destroy(&scene);
+        show_destroy(&show);
         return -1;
     }
 
@@ -106,14 +183,14 @@ int main(int argc, char **argv) {
                      Framebuffer_Height(fb))) {
         Window_Close();
         Framebuffer_Destroy(fb);
-        scene_destroy(&scene);
+        show_destroy(&show);
         return -1;
     }
 
-    run(&scene, fb);
+    run(&show, fb);
 
     Speaker_Close();
     Window_Close();
     Framebuffer_Destroy(fb);
-    scene_destroy(&scene);
+    show_destroy(&show);
 }
