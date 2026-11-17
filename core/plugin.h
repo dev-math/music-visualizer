@@ -33,7 +33,8 @@ typedef struct PluginChain PluginChain;
 // Creates the state for every plugin in the list. If any Create fails, the
 // ones already built are destroyed and this returns NULL: a half-built chain
 // is never handed back. The descriptors must outlive the chain (they are
-// normally static), and count must be positive.
+// normally static). A count of zero is allowed and gives a chain that does
+// nothing, so a caller with no plugins needs no special case.
 PluginChain *PluginChain_Create(const Plugin *const *plugins, int count,
                                 int width, int height);
 

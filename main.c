@@ -2,6 +2,7 @@
 #include "core/pipeline.h"
 #include "core/scene.h"
 #include "draw/framebuffer.h"
+#include "effects/registry.h"
 #include "mesh/model.h"
 #include "platform/clock.h"
 #include "platform/decoder.h"
@@ -11,8 +12,13 @@
 #include <stdbool.h>
 #include <stdio.h>
 
-static const int WIDTH = 1024;
-static const int HEIGHT = 768;
+// The frame is rendered smaller than the window and stretched to fit: the
+// feedback warp and the blur both touch every pixel, and at 1024x768 they
+// measured 41 ms a frame against a 33 ms budget, while this size costs about
+// 10 ms. SDL does the stretch, so the window is still full size.
+static const int FRAME_WIDTH = 512;
+static const int FRAME_HEIGHT = 384;
+static const int WINDOW_SCALE = 2;
 static const int FPS = 30;
 static const double MS_PER_UPDATE = 1000.0 / FPS;
 
@@ -120,7 +126,7 @@ static void show_destroy(Show *show) {
     Model_Destroy(&show->model);
 }
 
-static void run(Show *show, Framebuffer *fb) {
+static void run(Show *show, Pipeline *pipeline) {
     const SceneNode *root = build_scene(&show->model);
     bool running = true;
     FrameParams params = {0};
@@ -151,8 +157,9 @@ static void run(Show *show, Framebuffer *fb) {
         }
 
         params.audio = listen(show, params.seconds);
-        Pipeline_RenderFrame(fb, root, &CAMERA, &params);
-        Window_Present(Framebuffer_Pixels(fb));
+        const Framebuffer *frame =
+            Pipeline_RenderFrame(pipeline, root, &CAMERA, &params);
+        Window_Present(Framebuffer_Pixels(frame));
     }
 }
 
@@ -173,24 +180,26 @@ int main(int argc, char **argv) {
     show.hasAudio = argc == 3 && Decoder_LoadTrack(argv[2], &show.track) &&
                     Speaker_Open(show.track.sampleRate);
 
-    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
-    if (fb == NULL) {
+    int effectCount = 0;
+    const Plugin *const *effects = Effects_Default(&effectCount);
+    Pipeline *pipeline =
+        Pipeline_Create(FRAME_WIDTH, FRAME_HEIGHT, effects, effectCount);
+    if (pipeline == NULL) {
         show_destroy(&show);
         return -1;
     }
 
-    if (!Window_Open("cg-project", Framebuffer_Width(fb),
-                     Framebuffer_Height(fb))) {
+    if (!Window_Open("cg-project", FRAME_WIDTH, FRAME_HEIGHT, WINDOW_SCALE)) {
         Window_Close();
-        Framebuffer_Destroy(fb);
+        Pipeline_Destroy(pipeline);
         show_destroy(&show);
         return -1;
     }
 
-    run(&show, fb);
+    run(&show, pipeline);
 
     Speaker_Close();
     Window_Close();
-    Framebuffer_Destroy(fb);
+    Pipeline_Destroy(pipeline);
     show_destroy(&show);
 }

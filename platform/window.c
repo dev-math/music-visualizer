@@ -5,6 +5,7 @@
 #include <SDL3/SDL_pixels.h>
 #include <SDL3/SDL_render.h>
 #include <SDL3/SDL_video.h>
+#include <assert.h>
 #include <stdio.h>
 
 static SDL_Window *window;
@@ -12,14 +13,16 @@ static SDL_Renderer *renderer;
 static SDL_Texture *texture;
 static int textureWidth;
 
-bool Window_Open(const char *title, int width, int height) {
+bool Window_Open(const char *title, int width, int height, int scale) {
+    assert(scale >= 1);
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "Couldn't initialize SDL: %s\n", SDL_GetError());
         return false;
     }
 
-    if (!SDL_CreateWindowAndRenderer(title, width, height, SDL_WINDOW_RESIZABLE,
-                                     &window, &renderer)) {
+    if (!SDL_CreateWindowAndRenderer(title, width * scale, height * scale,
+                                     SDL_WINDOW_RESIZABLE, &window,
+                                     &renderer)) {
         fprintf(stderr, "Couldn't create window/renderer: %s\n",
                 SDL_GetError());
         return false;

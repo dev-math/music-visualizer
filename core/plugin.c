@@ -20,7 +20,9 @@ static void destroy_states(PluginChain *chain, int built) {
 
 PluginChain *PluginChain_Create(const Plugin *const *plugins, int count,
                                 int width, int height) {
-    assert(plugins != NULL && count >= 0);
+    // An empty chain is a legitimate request (no effects at all), and then
+    // there is no array to point at.
+    assert(count >= 0 && (count == 0 || plugins != NULL));
 
     PluginChain *chain = malloc(sizeof *chain);
     if (chain == NULL)

@@ -25,11 +25,14 @@ typedef struct {
     WindowKey key; // only meaningful for WINDOW_EVENT_KEY_DOWN
 } WindowEvent;
 
-// Opens a resizable window of width x height pixels. The image keeps its
-// aspect ratio when the window is resized (letterboxed). Prints the reason
-// and returns false if SDL, the window or the texture can't be created;
-// Window_Close is safe to call either way.
-bool Window_Open(const char *title, int width, int height);
+// Opens a resizable window showing frames of width x height pixels, with the
+// window itself `scale` times that size: the effects cost enough per pixel
+// that the frame is rendered smaller than the window and stretched to fit.
+// SDL does that stretch, and keeps the aspect ratio when the window is
+// resized (letterboxed). Prints the reason and returns false if SDL, the
+// window or the texture can't be created; Window_Close is safe to call
+// either way.
+bool Window_Open(const char *title, int width, int height, int scale);
 
 // Copies one frame to the screen: width * height pixels in the layout
 // described above, as passed to Window_Open.
