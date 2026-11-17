@@ -18,7 +18,7 @@ AUDIO_LIBS = $(shell pkg-config --libs $(AUDIO_PKGS))
 # include SDL headers; they and the entry point stay out of LIB_SRC, so every
 # other module also links into the test binaries, which build without SDL and
 # run headless.
-SDL_SRC := platform/window.c
+SDL_SRC := platform/window.c platform/speaker.c
 MAIN_SRC := main.c
 ALL_SRC := $(wildcard *.c */*.c)
 LIB_SRC := $(filter-out $(SDL_SRC) $(MAIN_SRC) %_test.c,$(ALL_SRC))
