@@ -9,7 +9,11 @@ RUN apt-get update \
         clang-format \
         gdb \
         git \
+        libavcodec-dev \
+        libavformat-dev \
+        libavutil-dev \
         libsdl3-dev \
+        libswresample-dev \
         openssh-client \
         pkg-config \
         uftrace \

@@ -6,13 +6,18 @@ RELEASE_FLAGS := -O2 -DNDEBUG
 # Recursive (=) so pkg-config only runs for targets that compile.
 SDL_CFLAGS = $(shell pkg-config --cflags sdl3)
 SDL_LIBS = $(shell pkg-config --libs sdl3)
+# ffmpeg decodes mp3/m4a into samples; the analysis and everything visual is
+# ours. Test binaries link it too, because the decoder is part of LIB_SRC.
+AUDIO_PKGS := libavformat libavcodec libavutil libswresample
+AUDIO_CFLAGS = $(shell pkg-config --cflags $(AUDIO_PKGS))
+AUDIO_LIBS = $(shell pkg-config --libs $(AUDIO_PKGS))
 
 # One folder per module (math, platform, draw, mesh, core), main.c at the root
 # as the wiring. Unit tests sit next to the code they cover (*_test.c); tests/
-# holds the harness and higher-level tests. SDL_SRC is the only file including
-# SDL headers; it and the entry point stay out of LIB_SRC, so every other
-# module also links into the test binaries, which build without SDL and run
-# headless.
+# holds the harness and higher-level tests. SDL_SRC lists the only files that
+# include SDL headers; they and the entry point stay out of LIB_SRC, so every
+# other module also links into the test binaries, which build without SDL and
+# run headless.
 SDL_SRC := platform/window.c
 MAIN_SRC := main.c
 ALL_SRC := $(wildcard *.c */*.c)
@@ -45,7 +50,7 @@ DEVCONTAINER_PERSONAL ?= $(HOME)/.config/devcontainer/personal.json
 DEVCONTAINER_LOCAL := .devcontainer/local/devcontainer.json
 DEVCONTAINER_ARGS = --workspace-folder . --override-config $(DEVCONTAINER_LOCAL) --docker-path podman
 
-.PHONY: all run watch test bench flamegraph ci release image clean format format-check sdl3-check \
+.PHONY: all run watch test bench flamegraph ci release image clean format format-check deps-check \
 	dev-up dev-shell dev-rebuild dev-down FORCE
 
 all: $(DEBUG_BIN)
@@ -123,33 +128,36 @@ format:
 format-check:
 	clang-format --dry-run -Werror $(FORMAT_SRC)
 
-sdl3-check:
-	@pkg-config --exists sdl3 || { echo "error: pkg-config cannot find sdl3 (expected libsdl3-dev; build inside the dev container)" >&2; exit 1; }
+# Names the missing library instead of letting the compiler fail on a header.
+deps-check:
+	@for pkg in sdl3 $(AUDIO_PKGS); do \
+		pkg-config --exists $$pkg || { echo "error: pkg-config cannot find $$pkg (build inside the dev container; after a Containerfile change run make dev-rebuild)" >&2; exit 1; }; \
+	done
 
-$(DEBUG_BIN): $(APP_SRC) $(APP_HDR) | sdl3-check format
+$(DEBUG_BIN): $(APP_SRC) $(APP_HDR) | deps-check format
 	@mkdir -p $(@D)
-	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) -I. $(SDL_CFLAGS) -o $@ $(APP_SRC) $(SDL_LIBS) -lm
+	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) -I. $(SDL_CFLAGS) $(AUDIO_CFLAGS) -o $@ $(APP_SRC) $(SDL_LIBS) $(AUDIO_LIBS) -lm
 
-$(RELEASE_BIN): $(APP_SRC) $(APP_HDR) | sdl3-check
+$(RELEASE_BIN): $(APP_SRC) $(APP_HDR) | deps-check
 	@mkdir -p $(@D)
-	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) -I. $(SDL_CFLAGS) -o $@ $(APP_SRC) $(SDL_LIBS) -lm
+	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) -I. $(SDL_CFLAGS) $(AUDIO_CFLAGS) -o $@ $(APP_SRC) $(SDL_LIBS) $(AUDIO_LIBS) -lm
 
 # Tests link the non-main sources without SDL, so they run headless.
 # _POSIX_C_SOURCE exposes fork/waitpid under -std=c17 for CHECK_ABORTS.
 build/%_test: %_test.c tests/check.h $(LIB_SRC) $(APP_HDR) | format
 	@mkdir -p $(@D)
-	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) -D_POSIX_C_SOURCE=200809L -I. -o $@ $< $(LIB_SRC) -lm
+	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(DEBUG_FLAGS) -D_POSIX_C_SOURCE=200809L -I. $(AUDIO_CFLAGS) -o $@ $< $(LIB_SRC) $(AUDIO_LIBS) -lm
 
 # The smoke test runs the app binary itself, so it has to be built first.
 build/tests/app_smoke_test: $(DEBUG_BIN)
 
 build/bench/%_test: %_test.c tests/check.h $(LIB_SRC) $(APP_HDR) | format
 	@mkdir -p $(@D)
-	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) -D_POSIX_C_SOURCE=200809L -I. -o $@ $< $(LIB_SRC) -lm
+	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) -D_POSIX_C_SOURCE=200809L -I. $(AUDIO_CFLAGS) -o $@ $< $(LIB_SRC) $(AUDIO_LIBS) -lm
 
 build/flame/%_test: %_test.c tests/check.h $(LIB_SRC) $(APP_HDR) | format
 	@mkdir -p $(@D)
-	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) -pg -fno-omit-frame-pointer -fno-inline-functions-called-once -g -D_POSIX_C_SOURCE=200809L -I. -o $@ $< $(LIB_SRC) -lm
+	$(CC) $(WARN_FLAGS) $(EXTRA_CFLAGS) $(RELEASE_FLAGS) -pg -fno-omit-frame-pointer -fno-inline-functions-called-once -g -D_POSIX_C_SOURCE=200809L -I. $(AUDIO_CFLAGS) -o $@ $< $(LIB_SRC) $(AUDIO_LIBS) -lm
 
 # Re-recorded on every run (FORCE), so FLAME_PIXELS changes take effect.
 # PRECIOUS keeps make from deleting the -pg binary as an intermediate file.
