@@ -22,10 +22,6 @@ enum { FEATURES_MAX_WINDOW = 1 << 14 };
 // not define.
 static const float PI = 3.14159265358979323846f;
 
-static bool is_power_of_two(int count) {
-    return count >= 4 && (count & (count - 1)) == 0;
-}
-
 // Reorders the samples so the butterflies below can read them in place:
 // each index swaps with the one whose bits are reversed.
 static void sort_bit_reversed(float *re, float *im, int count) {
@@ -67,7 +63,10 @@ static void transform_in_place(float *re, float *im, int count) {
 
 void Features_Spectrum(const float *window, int count, float *outMagnitudes) {
     assert(window != NULL && outMagnitudes != NULL);
-    assert(is_power_of_two(count) && count <= FEATURES_MAX_WINDOW);
+    // A power of two is the one shape the halving below can split evenly,
+    // and such a number shares no bits with the one before it.
+    assert(count >= 4 && (count & (count - 1)) == 0);
+    assert(count <= FEATURES_MAX_WINDOW);
 
     float re[FEATURES_MAX_WINDOW], im[FEATURES_MAX_WINDOW];
     for (int i = 0; i < count; i++) {
