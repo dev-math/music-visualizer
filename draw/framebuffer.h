@@ -26,6 +26,11 @@ void Framebuffer_PutPixel(Framebuffer *fb, Pixel p, Color color);
 // frame before drawing.
 void Framebuffer_Clear(Framebuffer *fb, Color color);
 
+// Resets the depths to INFINITY and leaves the colours alone, so the next
+// frame can be drawn over the last one. That is what feedback effects need:
+// the image carries over, the z-buffer must not.
+void Framebuffer_ClearDepth(Framebuffer *fb);
+
 // Writes the pixel only if depth is nearer than what is already there, and
 // records the new depth. Returns whether the pixel was written. Out-of-bounds
 // p is a caller bug and asserts, as in Framebuffer_PutPixel.
@@ -38,5 +43,9 @@ int Framebuffer_Height(const Framebuffer *fb);
 // The frame as width * height packed colors, row-major, top row first: what
 // a window or an image writer copies out. Valid until the next draw.
 const Color *Framebuffer_Pixels(const Framebuffer *fb);
+
+// The same span, writable: for code that rewrites the whole image, such as a
+// blur or a feedback warp, without having to see the framebuffer's layout.
+Color *Framebuffer_PixelsMutable(Framebuffer *fb);
 
 #endif

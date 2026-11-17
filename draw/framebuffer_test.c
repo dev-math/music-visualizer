@@ -188,6 +188,48 @@ static int should_abort_put_pixel_depth_outside(const putPixelTestCases *tc) {
     return CHECK_RESULT();
 }
 
+// Feedback effects keep the previous frame's colours and draw over them, so
+// the depths have to be resettable on their own.
+static int should_reset_only_the_depth(void) {
+    Framebuffer *fb = Framebuffer_Create(64, 48);
+    CHECK_AND_FAIL(fb != NULL);
+    Framebuffer_Clear(fb, GREEN);
+    Framebuffer_PutPixelDepth(fb, (Pixel){5, 5}, 0.5f, RED);
+
+    Framebuffer_ClearDepth(fb);
+
+    CHECK(count_pixels_with_color(fb, RED) == 1);
+    CHECK(count_pixels_with_color(fb, GREEN) == fb->width * fb->height - 1);
+    check_all_depths_infinite(fb);
+    // The pixel that owned the depth can now be overdrawn from any distance.
+    CHECK(Framebuffer_PutPixelDepth(fb, (Pixel){5, 5}, 9.0f, WHITE));
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// Effects rewrite whole images, so they need the buffer itself rather than
+// one pixel at a time -- but still without seeing the struct.
+static int should_expose_the_pixels_for_writing(void) {
+    Framebuffer *fb = Framebuffer_Create(8, 4);
+    CHECK_AND_FAIL(fb != NULL);
+
+    Color *pixels = Framebuffer_PixelsMutable(fb);
+    CHECK_AND_FAIL(pixels != NULL);
+    CHECK(pixels == Framebuffer_Pixels(fb));
+
+    for (int i = 0; i < 8 * 4; i++)
+        pixels[i] = WHITE;
+    CHECK(count_pixels_with_color(fb, WHITE) == 8 * 4);
+
+    // Writing through the span is the same memory PutPixel writes.
+    Framebuffer_PutPixel(fb, (Pixel){3, 2}, RED);
+    CHECK(pixels[2 * 8 + 3] == RED);
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
 int main(void) {
     static const sizesTestCases invalid_sizes[] = {
         {"zero width", 0, 768},
@@ -254,6 +296,8 @@ int main(void) {
     CHECK_RUN(should_start_with_nothing_drawn);
     CHECK_RUN(should_accept_any_depth_on_an_untouched_pixel);
     CHECK_RUN(should_reset_colour_and_depth_on_clear);
+    CHECK_RUN(should_reset_only_the_depth);
+    CHECK_RUN(should_expose_the_pixels_for_writing);
 
     return CHECK_RESULT();
 }

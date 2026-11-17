@@ -87,6 +87,12 @@ void Framebuffer_Clear(Framebuffer *fb, Color color) {
     }
 }
 
+void Framebuffer_ClearDepth(Framebuffer *fb) {
+    assert(fb != NULL && fb->depth != NULL);
+    for (int index = 0; index < fb->width * fb->height; index++)
+        fb->depth[index] = INFINITY;
+}
+
 bool Framebuffer_PutPixelDepth(Framebuffer *fb, Pixel p, float depth,
                                Color color) {
     assert(fb != NULL && fb->pixels != NULL && fb->depth != NULL);
@@ -112,6 +118,11 @@ int Framebuffer_Height(const Framebuffer *fb) {
 }
 
 const Color *Framebuffer_Pixels(const Framebuffer *fb) {
+    assert(fb != NULL && fb->pixels != NULL);
+    return fb->pixels;
+}
+
+Color *Framebuffer_PixelsMutable(Framebuffer *fb) {
     assert(fb != NULL && fb->pixels != NULL);
     return fb->pixels;
 }
