@@ -31,7 +31,7 @@ Make targets:
 | `make` | Debug build with ASan/UBSan → `build/debug/visualizer` |
 | `make run` | Debug build and run |
 | `make run watch` | Rebuild and relaunch on `.c`/`.h` changes |
-| `make test` | Build and run every `*_test.c` (unit tests next to the code at the repo root, higher-level tests in `tests/`) |
+| `make test` | Build and run every `*_test.c` (unit tests next to the code in each module folder, higher-level tests in `tests/`) |
 | `make test IMAGES=1` | Same, and the draw tests also write each case as a scaled-up image to `build/images/*.ppm` (failing cases prefixed `FAIL-`) |
 | `make bench` | Build the `*_benchmark_test.c` files like the release (`-O2`, no asserts or sanitizers) and print timings per scenario (`BENCH_PIXELS=` sets the work per scenario, default 10M pixels) |
 | `make flamegraph` | Record the benchmarks with uftrace and render `build/flame/*.svg` flame graphs with inferno (open in a browser; tracing inflates tiny functions, so use `make bench` for timings) |
@@ -43,26 +43,167 @@ Make targets:
 
 Pre-commit CI, activated once per clone with `git config core.hooksPath .githooks`: every commit runs `make ci` in a clean container against the **staged** files, and a failure blocks the commit.
 
+## Architecture
+
+### Context
+
+The visualizer is one program a listener runs from a terminal. It reads a mesh from disk,
+will read music next, and hands finished frames to the desktop through SDL3. Nothing else
+is involved: there is no server, no GPU API and no engine.
+
+```mermaid
+flowchart TB
+    listener["<b>Listener</b><br/><i>[person]</i><br/>runs the program, presses W and Esc"]
+    obj[("<b>Wavefront OBJ file</b><br/><i>[file]</i><br/>the mesh to show")]
+    music[("<b>Music</b><br/><i>[file, planned]</i><br/>drives the animation")]
+    app["<b>Visualizer</b><br/><i>[C17 program]</i><br/>rasterises every frame itself:<br/>no OpenGL, no engine"]
+    desktop["<b>Desktop</b><br/><i>[Wayland/X11 + PulseAudio, via SDL3]</i><br/>window, keyboard and audio devices"]
+
+    listener -->|"starts, with a model path"| app
+    obj -->|"parsed once at startup"| app
+    music -.->|"sampled per frame"| app
+    app -->|"a window and a frame of pixels"| desktop
+    desktop -->|"shows the window, reports keys"| listener
+```
+
+### Containers (modules)
+
+Each module is a folder with one public header per concept. An arrow means "includes a
+header of": there are no cycles, and no module ever includes a header from a module above
+it. SDL3 is reachable from exactly one translation unit.
+
+```mermaid
+flowchart TB
+    subgraph visualizer["Visualizer"]
+        direction TB
+        main["<b>main.c</b><br/><i>[wiring]</i><br/>arguments, lifetimes, frame loop"]
+        core["<b>core/</b><br/><i>[pipeline]</i><br/>composes a frame: camera, animation, colours"]
+        draw["<b>draw/</b><br/><i>[framebuffer · raster · ppm]</i><br/>pixels, z-buffer, lines, triangles, PPM out"]
+        mesh["<b>mesh/</b><br/><i>[model]</i><br/>Wavefront OBJ, fit to the unit box"]
+        mathmod["<b>math/</b><br/><i>[vector · mat4]</i><br/>Vector2, Vector3f, 4x4 transforms"]
+        platform["<b>platform/</b><br/><i>[window · clock · audio]</i><br/>window, input, monotonic time, audio I/O"]
+    end
+    sdl["<b>SDL3</b><br/><i>[external]</i><br/>window, events, audio only"]
+
+    main --> core
+    main --> draw
+    main --> mesh
+    main --> platform
+    core --> draw
+    core --> mesh
+    core --> mathmod
+    draw --> mathmod
+    mesh --> mathmod
+    platform --> sdl
+```
+
+**`math/`** owns the vocabulary every other module speaks in: `Vector2` and `Vector3f` in
+`math/vector.h`, and the 4x4 `Mat4` with its scale, translation, rotation and perspective
+constructors in `math/mat4.h`. It depends on nothing, not even on the idea of a screen.
+
+**`platform/`** is the only door to the outside world. `window.c` is the single translation
+unit that includes an SDL header; it opens the window, presents a frame and reports the two
+keys the app understands. `clock.c` returns monotonic seconds, and `audio.c` will read the
+music. Platform deliberately does *not* know what a framebuffer is: a frame reaches
+`Window_Present` as a raw span of `0x00RRGGBB` pixels, which is why the whole rest of the
+program builds and runs in the test binaries with no SDL linked at all.
+
+**`draw/`** is the rasteriser: a framebuffer with a colour and a depth per pixel, Bresenham
+lines, scanline and barycentric triangle fills, and a PPM writer for inspecting a frame
+without a window. It knows about pixels and depth, never about meshes, cameras or windows.
+
+**`mesh/`** parses Wavefront OBJ files into vertices and triangles and fits a model into
+`[-1, 1]^3` so any model in any unit can face the same camera. It is pure data handling: it
+draws nothing.
+
+**`core/`** is the composition point and is meant to stay small — currently one function,
+`Pipeline_RenderFrame`, which turns "a model, a time and a wireframe flag" into a finished
+frame by chaining `math`, `mesh` and `draw`. The scene (camera distance, spin, tilt, the
+palette) lives here, because this is the layer that decides how the primitives below are
+combined.
+
+**`main.c`** holds no graphics at all: it checks the arguments, creates the model, the
+framebuffer and the window, runs the fixed-timestep loop, translates window events into app
+state and destroys everything in order.
+
+### Blackboxes
+
+Types that own a resource are opaque. `Framebuffer` is a forward-declared handle in
+`draw/framebuffer.h`; its layout lives in `draw/framebuffer_internal.h`, which only the draw
+module includes. Outside code reads it through `Framebuffer_Width`, `Framebuffer_Height` and
+`Framebuffer_Pixels`, so the representation (a second depth plane, a tiled layout, two
+buffers for feedback effects) can change without touching anyone else — while the per-pixel
+loops inside `draw/` still reach the arrays directly and pay nothing for the boundary.
+
+Plain value types stay transparent, by design: `Color`, `Pixel`, `Vector3f`, `Mat4`, `Vertex`
+and `Model` are data, not resources, and hiding them behind accessors would only add noise to
+the inner loops. The rule is "a handle you must destroy is a blackbox; a struct you can copy
+is a value".
+
+### Extending it: plugins
+
+The visual behaviour is meant to grow by *addition*, not by editing `core/`. The seam is a
+descriptor a plugin fills in and hands to the core:
+
+```c
+typedef struct {
+    const char *name;
+    void *(*Create)(const PluginContext *context);
+    void  (*Render)(void *self, Framebuffer *fb, const FrameInfo *frame);
+    void  (*Destroy)(void *self);
+} Plugin;
+```
+
+The core defines that struct, keeps a static table of the descriptors it was handed and calls
+them in order; it never includes a plugin's header and never knows a plugin's type. A new
+effect — feedback, blur, a palette, an alternative scene — is a new file that registers one
+descriptor, with no edit to the layers below it. Dependencies point inward: plugins are
+invited into our world, instead of the core reaching out into theirs. Registration is static
+at build time (one table, no `dlopen`), which keeps the sanitiser build, the tests and the
+distroless image unchanged; the descriptor is shaped so runtime loading could be added later
+without changing the plugins themselves.
+
+The contract is not implemented yet: there is one visual, so there is nothing to choose
+between. It lands with the second one.
+
+### Module APIs
+
+| Module | Public header | What it exposes |
+|---|---|---|
+| math | `math/vector.h` | `Vector2`, `Vector3f` |
+| math | `math/mat4.h` | `Mat4`, `Mat4_Identity/Scale/Translation/RotationX/Y/Z/Perspective`, `Mat4_Multiply`, `Mat4_TransformPoint` |
+| platform | `platform/window.h` | `Window_Open`, `Window_Present`, `Window_PollEvent`, `Window_Close`, `WindowEvent` |
+| platform | `platform/clock.h` | `Clock_Seconds` |
+| draw | `draw/framebuffer.h` | `Color`, `Pixel`, `BLACK`, `Framebuffer` (opaque), `Framebuffer_Create/Destroy/Clear/PutPixel/PutPixelDepth/Width/Height/Pixels` |
+| draw | `draw/raster.h` | `Vertex`, `Draw_Line`, `Draw_TrianglePerimeter`, `Draw_FilledTriangle`, `Draw_FilledTriangleDepth` |
+| draw | `draw/ppm.h` | `PPM_Write` |
+| mesh | `mesh/model.h` | `Model`, `Face`, `FaceEdge`, `Model_ParseWavefrontObj`, `Model_FitToUnitBox`, `Model_Destroy` |
+| core | `core/pipeline.h` | `Pipeline_RenderFrame` |
+
+Unit tests sit next to the code they cover (`draw/raster_test.c`, `math/mat4_test.c`, …);
+`tests/` holds the harness `check.h`, fixtures and end-to-end tests. Every test binary links
+all modules except `main.c` and `platform/window.c`, so the suite runs headless.
+
 ## How does it work?
 
 The visualizer draws every frame itself, pixel by pixel, without OpenGL.
 
-1. **Framebuffer**: represent our canvas, the image being drawn, a flat array of `width × height` 32-bit colors in row-major order. Drawing code writes pixels into it with `Framebuffer_PutPixel`.
+1. **Framebuffer** (`draw/framebuffer.c`): represent our canvas, the image being drawn, a flat array of `width × height` 32-bit colors in row-major order. Drawing code writes pixels into it with `Framebuffer_PutPixel`.
 The canvas representation start at (0,0) at goes to top-left to bottom-right (x,y).
 
-2. **PPM output**: saves a framebuffer as a `.ppm` image file, to inspect a frame without a window.
+2. **PPM output** (`draw/ppm.c`): saves a framebuffer as a `.ppm` image file, to inspect a frame without a window.
 
-3. **Line drawing**: `Draw_Line` draws a straight line between two pixels with Bresenham's algorithm, stepping one pixel at a time along the longer axis using only integers. `Draw_TrianglePerimeter` outlines a triangle with three of them.
+3. **Line drawing** (`draw/raster.c`): `Draw_Line` draws a straight line between two pixels with Bresenham's algorithm, stepping one pixel at a time along the longer axis using only integers. `Draw_TrianglePerimeter` outlines a triangle with three of them.
 
-4. **Triangle filling**: `Draw_FilledTriangle` fills a triangle by scanlines. `Draw_FilledTriangleDepth` fills it with the z-buffer on: it walks the triangle's bounding box, keeps the pixels whose barycentric coordinates are all positive, and interpolates each pixel's depth from the three corners.
+4. **Triangle filling** (`draw/raster.c`): `Draw_FilledTriangle` fills a triangle by scanlines. `Draw_FilledTriangleDepth` fills it with the z-buffer on: it walks the triangle's bounding box, keeps the pixels whose barycentric coordinates are all positive, and interpolates each pixel's depth from the three corners.
 
-5. **Z-buffer**: the framebuffer stores a depth next to every pixel. `Framebuffer_PutPixelDepth` writes a pixel only when it is nearer than whatever is already there, so faces can be drawn in any order and the nearest one survives. `Framebuffer_Clear` resets colours and depths once per frame.
+5. **Z-buffer** (`draw/framebuffer.c`): the framebuffer stores a depth next to every pixel. `Framebuffer_PutPixelDepth` writes a pixel only when it is nearer than whatever is already there, so faces can be drawn in any order and the nearest one survives. `Framebuffer_Clear` resets colours and depths once per frame.
 
-6. **Meshes**: `Model_ParseWavefrontObj` reads the vertices and faces of a Wavefront OBJ file, splitting faces with more than three corners into a fan of triangles. `Model_FitToUnitBox` then centres the mesh and scales it uniformly into `[-1, 1]^3`, so models in any unit can be fed to the same camera.
+6. **Meshes** (`mesh/model.c`): `Model_ParseWavefrontObj` reads the vertices and faces of a Wavefront OBJ file, splitting faces with more than three corners into a fan of triangles. `Model_FitToUnitBox` then centres the mesh and scales it uniformly into `[-1, 1]^3`, so models in any unit can be fed to the same camera.
 
-7. **Transformations**: `transform.h` provides 4x4 matrices -- scale, translation, rotation about each axis, and a right-handed perspective projection -- composed with `Mat4_Multiply` and applied with `Mat4_TransformPoint`, which also does the perspective divide. `main.c` chains them into one model-to-clip matrix per frame: the mesh is scaled, spun about y, tilted, pushed away from the camera and projected. Clip coordinates are mapped to pixels, and z becomes the depth the z-buffer sorts on.
+7. **Transformations** (`math/mat4.c`): `math/mat4.h` provides 4x4 matrices -- scale, translation, rotation about each axis, and a right-handed perspective projection -- composed with `Mat4_Multiply` and applied with `Mat4_TransformPoint`, which also does the perspective divide. `core/pipeline.c` chains them into one model-to-clip matrix per frame: the mesh is scaled, spun about y, tilted, pushed away from the camera and projected. Clip coordinates are mapped to pixels, and z becomes the depth the z-buffer sorts on.
 
-8. **Window**: `main.c` is the only code that talks to SDL3. Every frame it clears the framebuffer, draws the model and copies the result into an SDL texture, shown in a resizable window, scaled with letterboxing so the image keeps its aspect ratio. `W` toggles wireframe, `Esc` quits.
+8. **Window** (`platform/window.c`): the only code that talks to SDL3. `main.c` runs a fixed-timestep loop that asks `Pipeline_RenderFrame` for a frame and hands the resulting pixels to `Window_Present`, which copies them into an SDL texture shown in a resizable window, scaled with letterboxing so the image keeps its aspect ratio. `W` toggles wireframe, `Esc` quits.
 
 Triangles that fall outside the viewport are skipped: the rasteriser requires on-screen corners and there is no clipping stage yet.
 
