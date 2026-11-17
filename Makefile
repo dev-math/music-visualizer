@@ -12,12 +12,13 @@ AUDIO_PKGS := libavformat libavcodec libavutil libswresample
 AUDIO_CFLAGS = $(shell pkg-config --cflags $(AUDIO_PKGS))
 AUDIO_LIBS = $(shell pkg-config --libs $(AUDIO_PKGS))
 
-# One folder per module (math, platform, draw, mesh, core), main.c at the root
-# as the wiring. Unit tests sit next to the code they cover (*_test.c); tests/
-# holds the harness and higher-level tests. SDL_SRC lists the only files that
-# include SDL headers; they and the entry point stay out of LIB_SRC, so every
-# other module also links into the test binaries, which build without SDL and
-# run headless.
+# One folder per module (math, platform, draw, mesh, core, effects, app),
+# main.c at the root as the wiring. Unit tests sit next to the code they cover
+# (*_test.c); tests/ holds the harness and higher-level tests. SDL_SRC and the
+# entry point stay out of LIB_SRC, so every other module also links into the
+# test binaries, which build without SDL and run headless. That is a link-time
+# rule, not a header one: a file that only calls Window_* or Speaker_* has to
+# stay out of LIB_SRC too, or the test binaries fail to link.
 SDL_SRC := platform/window.c platform/speaker.c
 MAIN_SRC := main.c
 ALL_SRC := $(wildcard *.c */*.c)
