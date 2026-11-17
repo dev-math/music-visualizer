@@ -29,7 +29,7 @@ Make targets:
 |---|---|
 | `make dev-up` / `dev-shell` / `dev-down` / `dev-rebuild` | Dev container lifecycle (host) |
 | `make` | Debug build with ASan/UBSan → `build/debug/visualizer` |
-| `make run` | Debug build and run |
+| `make run` | Debug build and run (`MODEL=path/to.obj` picks the mesh, `MUSIC=path/to/track.m4a` the music; without `MUSIC` the scene animates on its own) |
 | `make run watch` | Rebuild and relaunch on `.c`/`.h` changes |
 | `make test` | Build and run every `*_test.c` (unit tests next to the code in each module folder, higher-level tests in `tests/`) |
 | `make test IMAGES=1` | Same, and the draw tests also write each case as a scaled-up image to `build/images/*.ppm` (failing cases prefixed `FAIL-`) |
@@ -55,13 +55,13 @@ is involved: there is no server, no GPU API and no engine.
 flowchart TB
     listener["<b>Listener</b><br/><i>[person]</i><br/>runs the program, presses W and Esc"]
     obj[("<b>Wavefront OBJ file</b><br/><i>[file]</i><br/>the mesh to show")]
-    music[("<b>Music</b><br/><i>[file, planned]</i><br/>drives the animation")]
+    music[("<b>Music</b><br/><i>[mp3 / m4a / wav]</i><br/>drives the animation")]
     app["<b>Visualizer</b><br/><i>[C17 program]</i><br/>rasterises every frame itself:<br/>no OpenGL, no engine"]
     desktop["<b>Desktop</b><br/><i>[Wayland/X11 + PulseAudio, via SDL3]</i><br/>window, keyboard and audio devices"]
 
     listener -->|"starts, with a model path"| app
     obj -->|"parsed once at startup"| app
-    music -.->|"sampled per frame"| app
+    music -->|"decoded once, analysed per frame"| app
     app -->|"a window and a frame of pixels"| desktop
     desktop -->|"shows the window, reports keys"| listener
 ```
@@ -77,13 +77,14 @@ flowchart TB
     subgraph visualizer["Visualizer"]
         direction TB
         main["<b>main.c</b><br/><i>[wiring]</i><br/>arguments, lifetimes, frame loop"]
-        core["<b>core/</b><br/><i>[pipeline]</i><br/>composes a frame: camera, animation, colours"]
+        core["<b>core/</b><br/><i>[pipeline · features]</i><br/>composes a frame; FFT, bands and beats"]
         draw["<b>draw/</b><br/><i>[framebuffer · raster · ppm]</i><br/>pixels, z-buffer, lines, triangles, PPM out"]
         mesh["<b>mesh/</b><br/><i>[model]</i><br/>Wavefront OBJ, fit to the unit box"]
         mathmod["<b>math/</b><br/><i>[vector · mat4]</i><br/>Vector2, Vector3f, 4x4 transforms"]
-        platform["<b>platform/</b><br/><i>[window · clock · audio]</i><br/>window, input, monotonic time, audio I/O"]
+        platform["<b>platform/</b><br/><i>[window · clock · decoder · speaker]</i><br/>window, input, time, decoding, playback"]
     end
-    sdl["<b>SDL3</b><br/><i>[external]</i><br/>window, events, audio only"]
+    sdl["<b>SDL3</b><br/><i>[external]</i><br/>window, events, audio out only"]
+    ffmpeg["<b>ffmpeg</b><br/><i>[external]</i><br/>decoding mp3/m4a only"]
 
     main --> core
     main --> draw
@@ -95,18 +96,22 @@ flowchart TB
     draw --> mathmod
     mesh --> mathmod
     platform --> sdl
+    platform --> ffmpeg
 ```
 
 **`math/`** owns the vocabulary every other module speaks in: `Vector2` and `Vector3f` in
 `math/vector.h`, and the 4x4 `Mat4` with its scale, translation, rotation and perspective
 constructors in `math/mat4.h`. It depends on nothing, not even on the idea of a screen.
 
-**`platform/`** is the only door to the outside world. `window.c` is the single translation
-unit that includes an SDL header; it opens the window, presents a frame and reports the two
-keys the app understands. `clock.c` returns monotonic seconds, and `audio.c` will read the
-music. Platform deliberately does *not* know what a framebuffer is: a frame reaches
-`Window_Present` as a raw span of `0x00RRGGBB` pixels, which is why the whole rest of the
-program builds and runs in the test binaries with no SDL linked at all.
+**`platform/`** is the only door to the outside world. `window.c` opens the window, presents
+a frame and reports the two keys the app understands; `speaker.c` plays a track and says how
+far playback has got; `clock.c` returns monotonic seconds; `decoder.c` turns an mp3 or m4a
+into samples with ffmpeg. The two SDL files are the only ones that include an SDL header, and
+`decoder.c` is the only one that mentions ffmpeg — both libraries stop at this folder.
+Platform deliberately does *not* know what a framebuffer is: a frame reaches `Window_Present`
+as a raw span of `0x00RRGGBB` pixels, which is why the whole rest of the program builds and
+runs in the test binaries with no SDL linked at all. The decoder is split from the speaker
+for the same reason: decoding is testable, so it stays on the SDL-free side of the line.
 
 **`draw/`** is the rasteriser: a framebuffer with a colour and a depth per pixel, Bresenham
 lines, scanline and barycentric triangle fills, and a PPM writer for inspecting a frame
@@ -116,10 +121,12 @@ without a window. It knows about pixels and depth, never about meshes, cameras o
 `[-1, 1]^3` so any model in any unit can face the same camera. It is pure data handling: it
 draws nothing.
 
-**`core/`** is the composition point and is meant to stay small — currently one function,
-`Pipeline_RenderFrame`, which turns "a model, a time and a wireframe flag" into a finished
-frame by chaining `math`, `mesh` and `draw`. The scene (camera distance, spin, tilt, the
-palette) lives here, because this is the layer that decides how the primitives below are
+**`core/`** is the composition point. `features.c` is pure arithmetic over a window of
+samples — FFT, band energies, beat detection — with no file, device or library behind it, so
+every claim about it is unit-testable against a synthetic signal. `pipeline.c` turns "a model,
+a time, a wireframe flag and what the music is doing" into a finished frame by chaining
+`math`, `mesh` and `draw`. The scene (camera distance, spin, palette, how far a beat moves
+things) lives here, because this is the layer that decides how the primitives below are
 combined.
 
 **`main.c`** holds no graphics at all: it checks the arguments, creates the model, the
@@ -174,15 +181,19 @@ between. It lands with the second one.
 | math | `math/mat4.h` | `Mat4`, `Mat4_Identity/Scale/Translation/RotationX/Y/Z/Perspective`, `Mat4_Multiply`, `Mat4_TransformPoint` |
 | platform | `platform/window.h` | `Window_Open`, `Window_Present`, `Window_PollEvent`, `Window_Close`, `WindowEvent` |
 | platform | `platform/clock.h` | `Clock_Seconds` |
+| platform | `platform/decoder.h` | `AudioTrack`, `DECODER_SAMPLE_RATE`, `Decoder_LoadTrack`, `AudioTrack_Destroy` |
+| platform | `platform/speaker.h` | `Speaker_Open`, `Speaker_Feed`, `Speaker_PlayedSamples`, `Speaker_Close` |
 | draw | `draw/framebuffer.h` | `Color`, `Pixel`, `BLACK`, `Framebuffer` (opaque), `Framebuffer_Create/Destroy/Clear/PutPixel/PutPixelDepth/Width/Height/Pixels` |
 | draw | `draw/raster.h` | `Vertex`, `Draw_Line`, `Draw_TrianglePerimeter`, `Draw_FilledTriangle`, `Draw_FilledTriangleDepth` |
 | draw | `draw/ppm.h` | `PPM_Write` |
 | mesh | `mesh/model.h` | `Model`, `Face`, `FaceEdge`, `Model_ParseWavefrontObj`, `Model_FitToUnitBox`, `Model_Destroy` |
+| core | `core/features.h` | `AudioFeatures`, `FeatureTracker`, `FEATURES_WINDOW`, `FeatureTracker_Init/Update`, `Features_Spectrum`, `Features_Idle` |
 | core | `core/pipeline.h` | `Pipeline_RenderFrame` |
 
 Unit tests sit next to the code they cover (`draw/raster_test.c`, `math/mat4_test.c`, …);
 `tests/` holds the harness `check.h`, fixtures and end-to-end tests. Every test binary links
-all modules except `main.c` and `platform/window.c`, so the suite runs headless.
+all modules except `main.c`, `platform/window.c` and `platform/speaker.c`, so the suite runs
+headless and silent.
 
 ## How does it work?
 
@@ -205,9 +216,17 @@ The canvas representation start at (0,0) at goes to top-left to bottom-right (x,
 
 8. **Window** (`platform/window.c`): the only code that talks to SDL3. `main.c` runs a fixed-timestep loop that asks `Pipeline_RenderFrame` for a frame and hands the resulting pixels to `Window_Present`, which copies them into an SDL texture shown in a resizable window, scaled with letterboxing so the image keeps its aspect ratio. `W` toggles wireframe, `Esc` quits.
 
+9. **Audio in** (`platform/decoder.c`): ffmpeg decodes an mp3, m4a or wav into one float per sample, mixed to mono at 44.1 kHz, held in memory for the whole run. ffmpeg's types stop at that file; everything done with the samples afterwards is our own code.
+
+10. **Playback and the cursor** (`platform/speaker.c`): SDL plays the track, topped up about a quarter second ahead each frame. What has been handed over minus what is still queued is the sample being heard right now, so analysis and sound stay in step without an audio thread.
+
+11. **Listening** (`core/features.c`): each frame takes the 1024 samples around the playback cursor (~23 ms), fades their ends with a Hann window and runs a radix-2 FFT. Bin *k* covers *k × 44100 / 1024* Hz, so the magnitudes are summed into bass (20-250 Hz), mid (250-4000) and treble (4000-16000), squared into energies and squeezed into 0..1. A window whose bass energy stands 1.5× above the last second of windows is a beat, and only the first such window counts, so a loud passage fires once instead of every frame.
+
+12. **Reacting** (`core/pipeline.c`): bass scales the model, a beat adds a kick that decays over ~0.3 s, mid drives the spin and treble walks the palette. With no track given, `Features_Idle` supplies a slow sine instead, so the app still animates.
+
 Triangles that fall outside the viewport are skipped: the rasteriser requires on-screen corners and there is no clipping stage yet.
 
-Planned next: audio analysis (FFT) driving the scene, and Milkdrop-style feedback effects (see [docs/project-plan.md](docs/project-plan.md)).
+Planned next: Milkdrop-style feedback effects -- zooming and rotating the previous frame, blur, decay and palettes (see [docs/project-plan.md](docs/project-plan.md)).
 
 ## References
 - <https://en.wikipedia.org/wiki/MilkDrop>
