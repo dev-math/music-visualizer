@@ -68,19 +68,26 @@ static int wait_for_exit(pid_t pid) {
     return -1;
 }
 
-static int should_exit_cleanly_on_quit(const SmokeCase *c) {
+// Starts the app headless, or -1 if it could not be forked. The child never
+// returns: it either becomes the app or exits 127.
+static pid_t start_app(const char *track) {
     pid_t pid = fork();
+    if (pid != 0)
+        return pid;
+
+    setenv("SDL_VIDEO_DRIVER", "dummy", 1);
+    setenv("SDL_AUDIO_DRIVER", "dummy", 1);
+    if (track != NULL)
+        execl(APP_BIN, APP_BIN, MODEL, track, (char *)NULL);
+    else
+        execl(APP_BIN, APP_BIN, MODEL, (char *)NULL);
+    perror(APP_BIN);
+    _exit(127);
+}
+
+static int should_exit_cleanly_on_quit(const SmokeCase *c) {
+    pid_t pid = start_app(c->track);
     CHECK_AND_FAIL(pid != -1);
-    if (pid == 0) {
-        setenv("SDL_VIDEO_DRIVER", "dummy", 1);
-        setenv("SDL_AUDIO_DRIVER", "dummy", 1);
-        if (c->track != NULL)
-            execl(APP_BIN, APP_BIN, MODEL, c->track, (char *)NULL);
-        else
-            execl(APP_BIN, APP_BIN, MODEL, (char *)NULL);
-        perror(APP_BIN);
-        _exit(127);
-    }
 
     int waited = 0;
     while (!catches_signal(pid, c->signal) && waited < TIMEOUT_MS &&
@@ -104,6 +111,20 @@ static int should_exit_cleanly_on_quit(const SmokeCase *c) {
     return CHECK_RESULT();
 }
 
+// A show is as long as its music: nobody asked to stop here, so the only way
+// this exits is the app noticing the track ran out. The fixture is half a
+// second long, well inside TIMEOUT_MS.
+static int should_exit_when_the_track_ends(void) {
+    pid_t pid = start_app("tests/fixtures/tone440.mp3");
+    CHECK_AND_FAIL(pid != -1);
+
+    int status = wait_for_exit(pid);
+    CHECK_AND_FAIL(status != -1);
+    CHECK_AND_FAIL(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 0);
+    return CHECK_RESULT();
+}
+
 int main(void) {
     // The dummy driver presents through SDL's software renderer. The offscreen
     // driver goes through EGL/Mesa instead, whose leaks LeakSanitizer reports
@@ -121,5 +142,6 @@ int main(void) {
          .track = "tests/fixtures/tone440.mp3"},
     };
     CHECK_EACH_CASE(cases, should_exit_cleanly_on_quit);
+    CHECK_RUN(should_exit_when_the_track_ends);
     return CHECK_RESULT();
 }

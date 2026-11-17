@@ -106,19 +106,25 @@ typedef struct {
     bool hasAudio;
 } Show;
 
-// The window of samples under the playback cursor, or the sine stand-in when
-// there is no track: either way the scene gets the same kind of numbers.
-static AudioFeatures listen(Show *show, float seconds) {
-    if (!show->hasAudio)
-        return Features_Idle(seconds);
+// Measures the window of samples under the playback cursor, or stands in for
+// it with a sine when there is no track: either way the scene gets the same
+// kind of numbers. False means the music ran out, and a show is as long as
+// its music; without a track there is nothing to run out of.
+static bool listen(Show *show, FrameParams *params) {
+    if (!show->hasAudio) {
+        params->audio = Features_Idle(params->seconds);
+        return true;
+    }
 
     Speaker_Feed(&show->track);
     int played = Speaker_PlayedSamples();
     if (played + FEATURES_WINDOW > show->track.sampleCount)
-        return Features_Idle(seconds);
+        return false;
 
-    return FeatureTracker_Update(&show->tracker, show->track.samples + played,
-                                 FEATURES_WINDOW, show->track.sampleRate);
+    params->audio =
+        FeatureTracker_Update(&show->tracker, show->track.samples + played,
+                              FEATURES_WINDOW, show->track.sampleRate);
+    return true;
 }
 
 static void show_destroy(Show *show) {
@@ -156,7 +162,9 @@ static void run(Show *show, Pipeline *pipeline) {
             lag -= MS_PER_UPDATE;
         }
 
-        params.audio = listen(show, params.seconds);
+        if (!listen(show, &params))
+            break;
+
         const Framebuffer *frame =
             Pipeline_RenderFrame(pipeline, root, &CAMERA, &params);
         Window_Present(Framebuffer_Pixels(frame));
