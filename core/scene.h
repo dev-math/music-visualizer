@@ -3,6 +3,7 @@
 
 #include "core/features.h"
 #include "draw/framebuffer.h"
+#include "draw/image.h"
 #include "draw/raster.h"
 #include "math/mat4.h"
 #include "mesh/model.h"
@@ -34,6 +35,20 @@ typedef struct {
     int blurPasses;     // 0 leaves it sharp, 1 is the soft pass, 2 softer
     float paletteDrift; // tints walked per second even without a beat
     float audioGain;    // how hard the music modulates the motion; 1 is normal
+
+    // The track's cover art, laid into the frame as Milkdrop lays a sprite.
+    // Amounts like everything else here, so a preset that says nothing about
+    // a cover shows none -- and BOTH of the first two have to be set, since
+    // a picture that is invisible and a picture of no size are each nothing
+    // to look at.
+    // How solid the cover gets AT A BEAT; between beats it eases back to
+    // about three fifths of that, which is what makes it breathe with the
+    // music rather than just sit there. 0 shows no cover at all.
+    float coverOpacity;
+    float coverSize;      // of the frame's height it spans; 0.4 is a good start
+    float coverSpin;      // radians per second it turns on its own
+    float coverX, coverY; // where its middle sits; 0 is the centre, 1 an edge
+    bool coverAdditive;   // add its light into the frame instead of covering
 } VisualKnobs;
 
 // What a frame knows about the world. Everything the music can drive reads
@@ -51,6 +66,10 @@ typedef struct {
     int sampleCount;
     const float *spectrum;
     int spectrumCount;
+    // The cover art of the track being played, or NULL when there is none --
+    // most files have none, and there is no track at all in the idle path.
+    // Owned by whatever supplied the frame, exactly like the samples above.
+    const Image *cover;
 
     VisualKnobs visual; // what the effects should do with the frame
 } FrameParams;
