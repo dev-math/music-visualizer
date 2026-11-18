@@ -161,6 +161,82 @@ static int should_read_a_cover_with_a_colour_sample_per_pixel(void) {
     return CHECK_RESULT();
 }
 
+// The same two-halved picture again, this time as a bare JPEG on its own --
+// the shape mpd hands a cover over in, with no container around it to say
+// what it is. The bytes are byte-for-byte the ones inside the fixture above.
+static uint8_t *read_whole_file(const char *path, size_t *outSize) {
+    FILE *file = fopen(path, "rb");
+    if (file == NULL)
+        return NULL;
+
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    if (fseek(file, 0, SEEK_END) == 0) {
+        long end = ftell(file);
+        if (end > 0 && fseek(file, 0, SEEK_SET) == 0) {
+            size = (size_t)end;
+            bytes = malloc(size);
+            if (bytes != NULL && fread(bytes, 1, size, file) != size) {
+                free(bytes);
+                bytes = NULL;
+            }
+        }
+    }
+
+    fclose(file);
+    *outSize = bytes != NULL ? size : 0;
+    return bytes;
+}
+
+static int should_decode_a_cover_handed_over_as_bytes(void) {
+    size_t size = 0;
+    uint8_t *bytes = read_whole_file("tests/fixtures/cover444.jpg", &size);
+    CHECK_AND_FAIL(bytes != NULL);
+
+    uint32_t *pixels = NULL;
+    int width = 0, height = 0;
+    bool decoded = Decoder_DecodeCover(bytes, size, &pixels, &width, &height);
+    free(bytes);
+    CHECK_AND_FAIL(decoded);
+    CHECK_AND_FAIL(pixels != NULL);
+    CHECK(width == WIDE_WIDTH);
+    CHECK(height == WIDE_HEIGHT);
+
+    // One pixel well inside each half is enough here: the conversion itself
+    // is pinned down by the test above, and what this one is really asking is
+    // whether a picture with no container around it decodes at all.
+    uint32_t warm = pixels[2];
+    uint32_t cool = pixels[WIDE_WIDTH - 3];
+    CHECK(near_enough((warm >> 16) & 0xFFu, WARM_SIDE[0]));
+    CHECK(near_enough(warm & 0xFFu, WARM_SIDE[2]));
+    CHECK(near_enough((cool >> 16) & 0xFFu, COOL_SIDE[0]));
+    CHECK(near_enough(cool & 0xFFu, COOL_SIDE[2]));
+
+    free(pixels);
+    return CHECK_RESULT();
+}
+
+typedef struct {
+    const char *name;
+    const uint8_t *bytes;
+    size_t size;
+} NotAPictureCase;
+
+// Bytes that are not a picture must be refused, not guessed at. There is no
+// quiet "no cover" case here: something told the caller there was a picture,
+// so bytes that are not one mean a real disagreement worth printing.
+static int
+should_refuse_bytes_that_are_not_a_picture(const NotAPictureCase *tc) {
+    uint32_t *pixels = (uint32_t *)1; // not NULL, so zeroing is observable
+    int width = -1, height = -1;
+
+    CHECK(!Decoder_DecodeCover(tc->bytes, tc->size, &pixels, &width, &height));
+    CHECK(pixels == NULL);
+    CHECK(width == 0);
+    CHECK(height == 0);
+    return CHECK_RESULT();
+}
+
 typedef struct {
     const char *name;
     const char *path;
@@ -215,5 +291,25 @@ int main(void) {
     CHECK_RUN(should_read_a_cover_with_a_colour_sample_per_pixel);
     CHECK_EACH_CASE(coverless, should_report_no_cover);
     CHECK_RUN(should_still_decode_the_audio_of_a_track_with_a_cover);
+
+    // A JPEG's first bytes and a PNG's are the only thing saying what loose
+    // bytes are, so the cases that matter are: the marker there but the rest
+    // missing, a marker that is nearly right, and nothing at all.
+    static const uint8_t TRUNCATED_JPEG[] = {0xFF, 0xD8, 0xFF, 0xE0, 0x00};
+    static const uint8_t ALMOST_A_PNG[] = {0x89, 'P', 'N', 'F', 0x0D};
+    static const uint8_t TEXT[] = "not a picture, just a sentence";
+    static const uint8_t ONE_BYTE[] = {0xFF};
+    static const NotAPictureCase notPictures[] = {
+        {"a jpeg that stops after its marker", TRUNCATED_JPEG,
+         sizeof TRUNCATED_JPEG},
+        {"a signature that is nearly a png's", ALMOST_A_PNG,
+         sizeof ALMOST_A_PNG},
+        {"plain text", TEXT, sizeof TEXT - 1},
+        {"too few bytes to tell", ONE_BYTE, sizeof ONE_BYTE},
+        {"no bytes at all", TEXT, 0},
+    };
+
+    CHECK_RUN(should_decode_a_cover_handed_over_as_bytes);
+    CHECK_EACH_CASE(notPictures, should_refuse_bytes_that_are_not_a_picture);
     return CHECK_RESULT();
 }

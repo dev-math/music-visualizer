@@ -2,6 +2,7 @@
 #define PLATFORM_DECODER_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 // Decoded audio, ready to be analysed: one float per sample, channels mixed
@@ -41,5 +42,17 @@ void AudioTrack_Destroy(AudioTrack *track);
 // music.
 bool Decoder_LoadCover(const char *filepath, uint32_t **outPixels,
                        int *outWidth, int *outHeight);
+
+// The same, for a cover that arrived as bytes rather than as a file: a
+// complete JPEG or PNG, which is what MPD hands over when it reads the
+// picture out of a song for us. Having this means a cover can be shown for
+// music whose file this program cannot open at all.
+//
+// False with everything zeroed, and the reason printed, when the bytes are
+// not a picture in a format this program reads -- here, unlike the file
+// above, there is no "no cover" case to stay quiet about: the caller only
+// has bytes because something said there was a picture in them.
+bool Decoder_DecodeCover(const uint8_t *bytes, size_t size,
+                         uint32_t **outPixels, int *outWidth, int *outHeight);
 
 #endif

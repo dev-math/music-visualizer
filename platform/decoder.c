@@ -1,4 +1,5 @@
 #include "platform/decoder.h"
+#include <assert.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
@@ -8,6 +9,7 @@
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 // ffmpeg is here to turn a container (mp3, m4a, ...) into samples and
 // nothing else: its types stop at this file. Everything the visualizer does
@@ -332,26 +334,29 @@ static int find_cover_stream(const AVFormatContext *format) {
     return -1;
 }
 
-static bool decode_cover(const char *filepath, AVStream *stream,
-                         uint32_t **outPixels, int *outWidth, int *outHeight) {
-    const AVCodec *codec = avcodec_find_decoder(stream->codecpar->codec_id);
-    if (codec == NULL)
-        return report(filepath, "has cover art in an unknown format in", 0),
-               false;
-
+// One still picture out of one packet, which is all a cover ever is: a
+// complete JPEG or PNG, whether it came out of a song file or off a socket.
+// `params` is what the container knew about the stream, and NULL when there
+// was no container -- the image codecs read their own size and format out of
+// the bitstream either way. `source` only names the thing in the messages.
+static bool decode_picture(const char *source, const AVCodec *codec,
+                           const AVCodecParameters *params,
+                           const AVPacket *packet, uint32_t **outPixels,
+                           int *outWidth, int *outHeight) {
     AVCodecContext *context = avcodec_alloc_context3(codec);
     AVFrame *frame = av_frame_alloc();
     bool decoded = false;
 
     if (context != NULL && frame != NULL &&
-        avcodec_parameters_to_context(context, stream->codecpar) >= 0 &&
+        (params == NULL ||
+         avcodec_parameters_to_context(context, params) >= 0) &&
         avcodec_open2(context, codec, NULL) >= 0 &&
-        avcodec_send_packet(context, &stream->attached_pic) >= 0 &&
+        avcodec_send_packet(context, packet) >= 0 &&
         avcodec_receive_frame(context, frame) >= 0 && frame->width > 0 &&
         frame->height > 0) {
         uint32_t *pixels = calloc((size_t)frame->width * (size_t)frame->height,
                                   sizeof *pixels);
-        if (pixels != NULL && convert_frame(filepath, frame, pixels)) {
+        if (pixels != NULL && convert_frame(source, frame, pixels)) {
             *outPixels = pixels;
             *outWidth = frame->width;
             *outHeight = frame->height;
@@ -364,8 +369,20 @@ static bool decode_cover(const char *filepath, AVStream *stream,
     av_frame_free(&frame);
     avcodec_free_context(&context);
     if (!decoded)
-        fprintf(stderr, "ERROR: %s: cannot decode the cover art\n", filepath);
+        fprintf(stderr, "ERROR: %s: cannot decode the cover art\n", source);
     return decoded;
+}
+
+static bool decode_cover(const char *filepath, AVStream *stream,
+                         uint32_t **outPixels, int *outWidth, int *outHeight) {
+    const AVCodec *codec = avcodec_find_decoder(stream->codecpar->codec_id);
+    if (codec == NULL)
+        return report(filepath, "has cover art in an unknown format in", 0),
+               false;
+
+    return decode_picture(filepath, codec, stream->codecpar,
+                          &stream->attached_pic, outPixels, outWidth,
+                          outHeight);
 }
 
 bool Decoder_LoadCover(const char *filepath, uint32_t **outPixels,
@@ -389,6 +406,68 @@ bool Decoder_LoadCover(const char *filepath, uint32_t **outPixels,
 
     avformat_close_input(&format);
     return loaded;
+}
+
+// Loose bytes have no container to say what they are, so the first of them
+// have to: a JPEG opens with the start-of-image marker and a PNG with its
+// signature. Anything else is refused rather than handed to a decoder picked
+// by guesswork -- these two are what MPD's `readpicture` serves, because they
+// are what music files embed.
+static const AVCodec *picture_codec(const uint8_t *bytes, size_t size) {
+    static const uint8_t JPEG_MARKER[] = {0xFF, 0xD8, 0xFF};
+    static const uint8_t PNG_SIGNATURE[] = {0x89, 'P', 'N', 'G'};
+
+    if (size >= sizeof JPEG_MARKER &&
+        memcmp(bytes, JPEG_MARKER, sizeof JPEG_MARKER) == 0)
+        return avcodec_find_decoder(AV_CODEC_ID_MJPEG);
+    if (size >= sizeof PNG_SIGNATURE &&
+        memcmp(bytes, PNG_SIGNATURE, sizeof PNG_SIGNATURE) == 0)
+        return avcodec_find_decoder(AV_CODEC_ID_PNG);
+    return NULL;
+}
+
+bool Decoder_DecodeCover(const uint8_t *bytes, size_t size,
+                         uint32_t **outPixels, int *outWidth, int *outHeight) {
+    assert(bytes != NULL && outPixels != NULL && outWidth != NULL &&
+           outHeight != NULL);
+
+    *outPixels = NULL;
+    *outWidth = 0;
+    *outHeight = 0;
+
+    if (size > INT_MAX) {
+        fprintf(stderr,
+                "ERROR: a %zu byte cover is larger than a packet can "
+                "hold\n",
+                size);
+        return false;
+    }
+
+    const AVCodec *codec = picture_codec(bytes, size);
+    if (codec == NULL) {
+        fprintf(stderr,
+                "ERROR: those %zu bytes are not a picture this program "
+                "reads\n",
+                size);
+        return false;
+    }
+
+    // av_new_packet rather than a packet pointed straight at the bytes: the
+    // decoders read a little past the end of a buffer on purpose (it lets
+    // them avoid a bounds check per byte), so the packet has to be one
+    // ffmpeg padded itself.
+    AVPacket *packet = av_packet_alloc();
+    if (packet == NULL || av_new_packet(packet, (int)size) < 0) {
+        av_packet_free(&packet);
+        fprintf(stderr, "ERROR: out of memory for a %zu byte cover\n", size);
+        return false;
+    }
+    memcpy(packet->data, bytes, size);
+
+    bool decoded = decode_picture("the cover art mpd sent", codec, NULL, packet,
+                                  outPixels, outWidth, outHeight);
+    av_packet_free(&packet);
+    return decoded;
 }
 
 void AudioTrack_Destroy(AudioTrack *track) {
