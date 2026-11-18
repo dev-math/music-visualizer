@@ -166,7 +166,7 @@ struct SceneNode {
     SurfaceFunction surface; // SCENE_NODE_SURFACE, must not be NULL
     int surfaceColumns;      // cells across the u direction, >= 1
     int surfaceRows;         // cells across the v direction, >= 1
-    Color color;             // SCENE_NODE_SURFACE; models use their palette
+    Color color;             // SCENE_NODE_SURFACE and SCENE_NODE_MODEL
 
     WaveFunction wave;          // SCENE_NODE_WAVEFORM, must not be NULL
     SceneWaveSource waveSource; // samples or spectrum
@@ -180,6 +180,17 @@ struct SceneNode {
 
 // The node's resting pose with its bindings and callback applied.
 ScenePose SceneNode_Pose(const SceneNode *node, const FrameParams *params);
+
+// How brightly lit a point on a mesh is: 0 is black, 1 is the colour as
+// authored. `objectNormal` is which way the surface faces in the model's own
+// space (Model keeps one per vertex) and `world` is where the model sits, so
+// the normal can be brought into the space the light lives in.
+//
+// Exposed because it is the lighting model itself, and a brightness is worth
+// checking directly rather than inferred from pixels: turning a model moves
+// its vertices on screen, so a rendered frame changes either way and cannot
+// tell you whether the light stayed put.
+float Scene_ShadeFor(Vector3f objectNormal, Mat4 world);
 
 // Scale, then rotate about X, Y, Z, then translate: T * Rz * Ry * Rx * S.
 Mat4 ScenePose_Transform(const ScenePose *pose);

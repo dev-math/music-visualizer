@@ -236,6 +236,171 @@ static int should_drop_geometry_behind_the_camera(void) {
     return CHECK_RESULT();
 }
 
+// The light stays where it is when the model turns. This is the property
+// that tells the two possible designs apart, and it has to be checked on the
+// brightness itself: lighting in the model's OWN space would be simpler and
+// need no world matrix, but the light would turn with the model and a
+// spinning object would never change tone. Comparing two rendered frames
+// cannot catch that -- turning a model moves its vertices on screen, so the
+// pixels differ either way. (Checked: the pixel comparison passed with
+// object-space lighting deliberately wired in.)
+static int should_keep_the_light_still_when_the_model_turns(void) {
+    Vector3f normal = {0.0f, 0.0f, 1.0f};
+
+    float facingTheViewer = Scene_ShadeFor(normal, Mat4_Identity());
+    float turnedAway = Scene_ShadeFor(normal, Mat4_RotationY(QUARTER_TURN));
+    float turnedBack = Scene_ShadeFor(normal, Mat4_RotationY(-QUARTER_TURN));
+
+    // The same surface, three orientations, three different brightnesses.
+    CHECK(fabsf(facingTheViewer - turnedAway) > 0.05f);
+    CHECK(fabsf(facingTheViewer - turnedBack) > 0.05f);
+    CHECK(fabsf(turnedAway - turnedBack) > 0.05f);
+
+    // Never black and never over full: a facet facing away is dim, which
+    // reads as shadow, where black reads as a hole in the model.
+    Vector3f away = {0.0f, 0.0f, -1.0f};
+    float darkest = Scene_ShadeFor(away, Mat4_Identity());
+    CHECK(darkest > 0.0f);
+    CHECK(facingTheViewer <= 1.0f);
+
+    // And moving the model must not relight it: only its orientation counts.
+    float moved = Scene_ShadeFor(normal, Mat4_Translation(5.0f, -3.0f, 2.0f));
+    CHECK(fabsf(moved - facingTheViewer) < 1e-5f);
+    return CHECK_RESULT();
+}
+
+// That the RENDERER hands the lighting the model's place in the world, and
+// not the identity. The test above checks the lighting itself; this one
+// checks the wiring, and needs a different trick to see it.
+//
+// A quarter turn is a symmetry of an octahedron: every facet lands exactly
+// where another one was. Lit in world space, the facet that arrives at a
+// given spot faces the way the one that left it did, so the frame comes out
+// pixel for pixel identical. Lit in the model's own space, each facet
+// carries its old brightness to its new place and the tones come out
+// shuffled. Identical frames are therefore the proof -- the opposite of what
+// a test like this usually asserts.
+static int should_light_a_mesh_by_where_it_sits_in_the_world(void) {
+    Model model;
+    CHECK_AND_FAIL(Model_ParseWavefrontObj("tests/octahedron.obj", &model));
+
+    SceneNode facing = {.name = "mesh",
+                        .kind = SCENE_NODE_MODEL,
+                        .rest = SCENE_POSE_REST,
+                        .color = RED,
+                        .model = &model};
+    SceneNode turned = facing;
+    turned.rest.rotation.y = QUARTER_TURN;
+
+    Framebuffer *first = Framebuffer_Create(WIDTH, HEIGHT);
+    Framebuffer *second = Framebuffer_Create(WIDTH, HEIGHT);
+    CHECK_AND_FAIL(first != NULL && second != NULL);
+    FrameParams params = {0};
+
+    Framebuffer_Clear(first, BLACK);
+    Framebuffer_Clear(second, BLACK);
+    Scene_Render(first, &facing, identity_view(), &params);
+    Scene_Render(second, &turned, identity_view(), &params);
+    CHECK_AND_FAIL(count_pixels(first, BLACK) < WIDTH * HEIGHT);
+
+    const Color *a = Framebuffer_Pixels(first);
+    const Color *b = Framebuffer_Pixels(second);
+    for (int i = 0; i < WIDTH * HEIGHT; i++)
+        CHECK_AND_FAIL(a[i] == b[i]);
+
+    Framebuffer_Destroy(second);
+    Framebuffer_Destroy(first);
+    Model_Destroy(&model);
+    return CHECK_RESULT();
+}
+
+// Turning a lit mesh changes the picture. Weaker than the test above -- it
+// would pass however the lighting is worked out -- but it is the one that
+// proves the lighting reaches the framebuffer at all.
+static int should_relight_a_mesh_as_it_turns(void) {
+    Model model;
+    CHECK_AND_FAIL(Model_ParseWavefrontObj("tests/octahedron.obj", &model));
+
+    SceneNode facing = {.name = "mesh",
+                        .kind = SCENE_NODE_MODEL,
+                        .rest = SCENE_POSE_REST,
+                        .color = RED,
+                        .model = &model};
+    // NOT a quarter turn: that is a symmetry of an octahedron, so its facets
+    // simply swap places and carry their lighting with them, giving a
+    // pixel-identical frame however the normals are worked out. The angle
+    // has to be one the shape does not map onto itself under.
+    SceneNode turned = facing;
+    turned.rest.rotation.y = 0.4f;
+
+    Framebuffer *first = Framebuffer_Create(WIDTH, HEIGHT);
+    Framebuffer *second = Framebuffer_Create(WIDTH, HEIGHT);
+    CHECK_AND_FAIL(first != NULL && second != NULL);
+    FrameParams params = {0};
+
+    Framebuffer_Clear(first, BLACK);
+    Framebuffer_Clear(second, BLACK);
+    Scene_Render(first, &facing, identity_view(), &params);
+    Scene_Render(second, &turned, identity_view(), &params);
+
+    // Both drew something, or the comparison below proves nothing.
+    CHECK_AND_FAIL(count_pixels(first, BLACK) < WIDTH * HEIGHT);
+    CHECK_AND_FAIL(count_pixels(second, BLACK) < WIDTH * HEIGHT);
+
+    bool differs = false;
+    const Color *a = Framebuffer_Pixels(first);
+    const Color *b = Framebuffer_Pixels(second);
+    for (int i = 0; i < WIDTH * HEIGHT && !differs; i++)
+        differs = a[i] != b[i];
+    CHECK(differs);
+
+    Framebuffer_Destroy(second);
+    Framebuffer_Destroy(first);
+    Model_Destroy(&model);
+    return CHECK_RESULT();
+}
+
+// And the shading has to be a gradient, not one tone for the whole mesh:
+// several distinct brightnesses of the node's colour, all of them that
+// colour rather than some other hue.
+static int should_shade_a_mesh_in_more_than_one_tone(void) {
+    Model model;
+    CHECK_AND_FAIL(Model_ParseWavefrontObj("tests/octahedron.obj", &model));
+
+    SceneNode node = {.name = "mesh",
+                      .kind = SCENE_NODE_MODEL,
+                      .rest = SCENE_POSE_REST,
+                      .color = RED,
+                      .model = &model};
+    FrameParams params = {0};
+
+    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+    Framebuffer_Clear(fb, BLACK);
+    Scene_Render(fb, &node, identity_view(), &params);
+
+    int tones = 0;
+    bool seen[256] = {false};
+    const Color *pixels = Framebuffer_Pixels(fb);
+    for (int i = 0; i < WIDTH * HEIGHT; i++) {
+        if (pixels[i] == BLACK)
+            continue;
+        // The node's colour is pure red, so dimming it must not introduce
+        // green or blue: green and blue stay at zero whatever the shade.
+        CHECK_AND_FAIL((pixels[i] & 0x0000FFFFu) == 0);
+        unsigned red = (pixels[i] >> 16) & 0xFFu;
+        if (!seen[red]) {
+            seen[red] = true;
+            tones++;
+        }
+    }
+    CHECK(tones >= 3);
+
+    Framebuffer_Destroy(fb);
+    Model_Destroy(&model);
+    return CHECK_RESULT();
+}
+
 // A surface of one flat colour has no shape to it; every other cell is
 // dimmed so the facets are visible. Both shades must be there, and both must
 // be the node's colour rather than some other hue.
@@ -723,6 +888,10 @@ int main(void) {
     CHECK_EACH_CASE(cameras, should_bind_the_camera);
     CHECK_RUN(should_draw_geometry_bigger_than_the_viewport);
     CHECK_RUN(should_drop_geometry_behind_the_camera);
+    CHECK_RUN(should_keep_the_light_still_when_the_model_turns);
+    CHECK_RUN(should_light_a_mesh_by_where_it_sits_in_the_world);
+    CHECK_RUN(should_relight_a_mesh_as_it_turns);
+    CHECK_RUN(should_shade_a_mesh_in_more_than_one_tone);
     CHECK_RUN(should_shade_alternate_facets);
     CHECK_RUN(should_hand_the_scene_the_music_it_measured);
     CHECK_RUN(should_draw_a_waveform_across_the_frame);

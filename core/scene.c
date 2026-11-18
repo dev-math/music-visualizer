@@ -4,12 +4,6 @@
 #include <math.h>
 #include <stddef.h>
 
-// A colour per face so a mesh's shape reads without lighting, walked along by
-// the treble: bright passages recolour the model without moving it.
-static const Color FACE_PALETTE[] = {0xFF4136, 0xFF851B, 0xFFDC00, 0x2ECC40,
-                                     0x0074D9, 0xB10DC9, 0xF012BE, 0x01FF70};
-enum { FACE_PALETTE_SIZE = sizeof FACE_PALETTE / sizeof FACE_PALETTE[0] };
-
 void FrameParams_SetMusic(FrameParams *params, const FeatureTracker *tracker) {
     assert(params != NULL && tracker != NULL);
 
@@ -139,41 +133,106 @@ static bool project(Mat4 transform, Vector3f point, int width, int height,
     return true;
 }
 
+// Where the light comes from, as the direction pointing TOWARDS it, in world
+// space: above, to the left, and towards the viewer. A single fixed direction
+// is the whole lighting rig -- the scene already spins, and a spinning object
+// under a fixed light is what makes its shape readable.
+static const Vector3f LIGHT_FROM = {-0.41f, 0.61f, 0.68f};
+
+// How much of the colour a surface keeps when it faces away from the light,
+// and how much the light itself adds. They sum to 1, so a facet square on to
+// the light is the colour as authored and one facing away is dim rather than
+// black -- a black facet reads as a hole rather than as a shadow.
+static const float AMBIENT = 0.25f;
+static const float DIFFUSE = 0.75f;
+
+static float dot(Vector3f a, Vector3f b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+// How brightly lit a point on the surface is, given which way it faces in
+// the model's own space and how the model sits in the world.
+//
+// The normal has to be taken into world space before it can be compared with
+// the light, and as a DIRECTION: it must not pick up the model's position, or
+// moving the model would relight it. Renormalising afterwards is what makes a
+// uniform scale harmless.
+//
+// Lambert's cosine law is the diffuse term: a surface square on to the light
+// catches the most of it and one edge-on catches none, which the dot product
+// of two unit vectors gives directly. Facets facing away clamp to zero rather
+// than going negative.
+float Scene_ShadeFor(Vector3f objectNormal, Mat4 world) {
+    Vector3f normal = Mat4_TransformDirection(world, objectNormal);
+    float length = sqrtf(dot(normal, normal));
+    if (length <= 0.0f)
+        return AMBIENT;
+
+    Vector3f unit = {normal.x / length, normal.y / length, normal.z / length};
+    float facing = dot(unit, LIGHT_FROM);
+    if (facing < 0.0f)
+        facing = 0.0f;
+    return AMBIENT + DIFFUSE * facing;
+}
+
+// One triangle on its way to the rasteriser: where its corners are in the
+// node's own space, how lit each one is, and what colour it is. Grouped
+// because the three travel together, and a function taking nine loose
+// arguments is one nobody can call correctly.
+typedef struct {
+    Vector3f corner[3];
+    float shade[3];
+    Color color;
+} SceneTriangle;
+
+#define SCENE_TRIANGLE_UNSHADED                                                \
+    {VERTEX_UNSHADED, VERTEX_UNSHADED, VERTEX_UNSHADED}
+
 // Only triangles with a corner the camera cannot see at all are dropped.
 // One that merely leaves the viewport is drawn clipped, so geometry that
 // grows past the edge loses the part that left instead of vanishing whole --
 // which is what used to happen on every loud passage, the bass swelling the
 // model until its triangles popped out of existence.
-static void draw_triangle(Framebuffer *fb, Mat4 transform, Vector3f a,
-                          Vector3f b, Vector3f c, Color color, bool wireframe) {
+static void draw_triangle(Framebuffer *fb, Mat4 transform,
+                          const SceneTriangle *triangle, bool wireframe) {
     int width = Framebuffer_Width(fb);
     int height = Framebuffer_Height(fb);
-    Vertex va, vb, vc;
-    if (!project(transform, a, width, height, &va) ||
-        !project(transform, b, width, height, &vb) ||
-        !project(transform, c, width, height, &vc))
-        return;
+    Vertex at[3];
+    for (int corner = 0; corner < 3; corner++) {
+        if (!project(transform, triangle->corner[corner], width, height,
+                     &at[corner]))
+            return;
+        at[corner].shade = triangle->shade[corner];
+    }
 
     if (wireframe)
-        Draw_TrianglePerimeterClipped(fb, va.position, vb.position, vc.position,
-                                      color);
+        Draw_TrianglePerimeterClipped(fb, at[0].position, at[1].position,
+                                      at[2].position, triangle->color);
     else
-        Draw_FilledTriangleDepth(fb, va, vb, vc, color);
+        Draw_FilledTriangleDepth(fb, at[0], at[1], at[2], triangle->color);
 }
 
-static void draw_model_node(Framebuffer *fb, const SceneNode *node,
+// A mesh is lit rather than painted. Before this each face took the next
+// colour from a palette, which gave a dense mesh the look of a harlequin
+// patchwork; brightness from the surface's own orientation is what makes the
+// shape readable instead.
+static void draw_model_node(Framebuffer *fb, const SceneNode *node, Mat4 world,
                             Mat4 transform, const FrameParams *params) {
     const Model *model = node->model;
     assert(model != NULL);
 
-    int shift = (int)(params->audio.treble * FACE_PALETTE_SIZE);
     for (int i = 0; i < model->facesSize; i++) {
         const Face *face = &model->faces[i];
-        draw_triangle(
-            fb, transform, model->vertices[face->edges[0].positionIndex],
-            model->vertices[face->edges[1].positionIndex],
-            model->vertices[face->edges[2].positionIndex],
-            FACE_PALETTE[(i + shift) % FACE_PALETTE_SIZE], params->wireframe);
+        SceneTriangle triangle = {.color = node->color};
+        for (int corner = 0; corner < 3; corner++) {
+            int index = face->edges[corner].positionIndex;
+            triangle.corner[corner] = model->vertices[index];
+            triangle.shade[corner] =
+                model->normals != NULL
+                    ? Scene_ShadeFor(model->normals[index], world)
+                    : VERTEX_UNSHADED;
+        }
+        draw_triangle(fb, transform, &triangle, params->wireframe);
     }
 }
 
@@ -214,10 +273,14 @@ static void draw_surface_node(Framebuffer *fb, const SceneNode *node,
             Vector3f corner01 = node->surface(u0, v1, params);
 
             Color facet = shaded(node->color, (column + row) % 2 == 1);
-            draw_triangle(fb, transform, corner00, corner10, corner11, facet,
-                          params->wireframe);
-            draw_triangle(fb, transform, corner00, corner11, corner01, facet,
-                          params->wireframe);
+            SceneTriangle first = {.corner = {corner00, corner10, corner11},
+                                   .shade = SCENE_TRIANGLE_UNSHADED,
+                                   .color = facet};
+            SceneTriangle second = {.corner = {corner00, corner11, corner01},
+                                    .shade = SCENE_TRIANGLE_UNSHADED,
+                                    .color = facet};
+            draw_triangle(fb, transform, &first, params->wireframe);
+            draw_triangle(fb, transform, &second, params->wireframe);
         }
     }
 }
@@ -273,16 +336,21 @@ static void draw_waveform_node(Framebuffer *fb, const SceneNode *node,
     }
 }
 
-static void render_node(Framebuffer *fb, const SceneNode *node, Mat4 parent,
-                        const FrameParams *params) {
+// Two matrices travel down the tree, not one. `world` is model-to-world,
+// which is what lighting needs: a normal has to meet the light in a space
+// they share, and once the projection has been multiplied in there is no way
+// to recover it. `viewProjection` turns that into clip space for drawing.
+static void render_node(Framebuffer *fb, const SceneNode *node, Mat4 world,
+                        Mat4 viewProjection, const FrameParams *params) {
     ScenePose pose = SceneNode_Pose(node, params);
-    Mat4 transform = Mat4_Multiply(parent, ScenePose_Transform(&pose));
+    Mat4 here = Mat4_Multiply(world, ScenePose_Transform(&pose));
+    Mat4 transform = Mat4_Multiply(viewProjection, here);
 
     switch (node->kind) {
     case SCENE_NODE_GROUP:
         break;
     case SCENE_NODE_MODEL:
-        draw_model_node(fb, node, transform, params);
+        draw_model_node(fb, node, here, transform, params);
         break;
     case SCENE_NODE_SURFACE:
         draw_surface_node(fb, node, transform, params);
@@ -293,13 +361,13 @@ static void render_node(Framebuffer *fb, const SceneNode *node, Mat4 parent,
     }
 
     for (int i = 0; i < node->childCount; i++)
-        render_node(fb, &node->children[i], transform, params);
+        render_node(fb, &node->children[i], here, viewProjection, params);
 }
 
 void Scene_Render(Framebuffer *fb, const SceneNode *root, Mat4 viewProjection,
                   const FrameParams *params) {
     assert(fb != NULL && root != NULL && params != NULL);
-    render_node(fb, root, viewProjection, params);
+    render_node(fb, root, Mat4_Identity(), viewProjection, params);
 }
 
 static float camera_value(const SceneCamera *camera, SceneCameraTarget target,
