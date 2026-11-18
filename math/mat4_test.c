@@ -154,6 +154,51 @@ static int should_abort_on_invalid_frustum(const frustumTestCases *testCase) {
     return CHECK_RESULT();
 }
 
+// Under a perspective matrix w is how far in front of the camera a point
+// is, which is the one number the divided result cannot tell you.
+static int should_report_the_w_a_point_lands_on(void) {
+    Mat4 projection = Mat4_Perspective(1.0f, 1.33f, 0.1f, 100.0f);
+
+    float w = 0.0f;
+    Mat4_TransformPointHomogeneous(projection, (Vector3f){0, 0, -5}, &w);
+
+    CHECK(fabsf(w - 5.0f) < 0.001f);
+    return CHECK_RESULT();
+}
+
+// The case that matters: behind the camera, w goes negative. The divide
+// would cancel that sign against the negated x and y and hand back a point
+// that looks perfectly ordinary, which is how geometry behind the camera
+// ends up drawn mirrored into the frame.
+static int should_report_a_negative_w_behind_the_camera(void) {
+    Mat4 projection = Mat4_Perspective(1.0f, 1.33f, 0.1f, 100.0f);
+    Vector3f behind = {1, 1, 4};
+
+    float w = 0.0f;
+    Mat4_TransformPointHomogeneous(projection, behind, &w);
+    CHECK(w < 0.0f);
+
+    // And the divided result gives no sign of it.
+    Vector3f divided = Mat4_TransformPoint(projection, behind);
+    CHECK(fabsf(divided.x) < 10.0f && fabsf(divided.y) < 10.0f);
+    return CHECK_RESULT();
+}
+
+static int should_divide_by_the_w_it_reports(void) {
+    Mat4 projection = Mat4_Perspective(1.2f, 1.6f, 0.5f, 50.0f);
+    Vector3f point = {2, -3, -7};
+
+    float w = 0.0f;
+    Vector3f raw = Mat4_TransformPointHomogeneous(projection, point, &w);
+    Vector3f divided = Mat4_TransformPoint(projection, point);
+
+    CHECK_AND_FAIL(w != 0.0f);
+    CHECK(fabsf(raw.x / w - divided.x) < 0.0001f);
+    CHECK(fabsf(raw.y / w - divided.y) < 0.0001f);
+    CHECK(fabsf(raw.z / w - divided.z) < 0.0001f);
+    return CHECK_RESULT();
+}
+
 int main(void) {
     static const pointTestCases identity_cases[] = {
         {"origin", {0, 0, 0}},
@@ -202,6 +247,10 @@ int main(void) {
     CHECK_RUN(should_shrink_with_distance);
     CHECK_RUN(should_order_depth_by_distance);
     CHECK_RUN(should_keep_a_point_on_the_view_axis_centred);
+
+    CHECK_RUN(should_report_the_w_a_point_lands_on);
+    CHECK_RUN(should_report_a_negative_w_behind_the_camera);
+    CHECK_RUN(should_divide_by_the_w_it_reports);
 
     static const frustumTestCases invalid_frustums[] = {
         {"zero field of view", 0, 1.33f, 0.1f, 100},

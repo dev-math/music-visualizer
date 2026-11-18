@@ -31,4 +31,12 @@ Mat4 Mat4_Multiply(Mat4 outer, Mat4 inner);
 // w == 0 has no projection and is a caller bug: clip before projecting.
 Vector3f Mat4_TransformPoint(Mat4 m, Vector3f p);
 
+// The same transform WITHOUT the divide, reporting the w the point landed
+// on. A caller that has to decide whether a point can be projected at all
+// needs w first: under a perspective matrix w is the distance in front of
+// the camera, so w <= 0 is a point level with or behind it. After the divide
+// that point is indistinguishable from one in front -- the two signs cancel
+// -- which is why anything wanting to reject it has to ask here.
+Vector3f Mat4_TransformPointHomogeneous(Mat4 m, Vector3f p, float *outW);
+
 #endif

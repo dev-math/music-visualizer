@@ -1,6 +1,7 @@
 #include "math/mat4.h"
 #include <assert.h>
 #include <math.h>
+#include <stddef.h>
 
 Mat4 Mat4_Identity(void) {
     Mat4 result = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
@@ -80,7 +81,9 @@ Mat4 Mat4_Multiply(Mat4 outer, Mat4 inner) {
     return result;
 }
 
-Vector3f Mat4_TransformPoint(Mat4 m, Vector3f p) {
+Vector3f Mat4_TransformPointHomogeneous(Mat4 m, Vector3f p, float *outW) {
+    assert(outW != NULL);
+
     float in[4] = {p.x, p.y, p.z, 1.0f};
     float out[4];
     for (int row = 0; row < 4; row++) {
@@ -90,7 +93,16 @@ Vector3f Mat4_TransformPoint(Mat4 m, Vector3f p) {
         out[row] = sum;
     }
 
-    assert(out[3] != 0.0f);
-    Vector3f result = {out[0] / out[3], out[1] / out[3], out[2] / out[3]};
+    *outW = out[3];
+    Vector3f result = {out[0], out[1], out[2]};
+    return result;
+}
+
+Vector3f Mat4_TransformPoint(Mat4 m, Vector3f p) {
+    float w;
+    Vector3f out = Mat4_TransformPointHomogeneous(m, p, &w);
+
+    assert(w != 0.0f);
+    Vector3f result = {out.x / w, out.y / w, out.z / w};
     return result;
 }
