@@ -1,4 +1,5 @@
 #include "app/follow.h"
+#include "app/render.h"
 #include "app/show.h"
 #include "core/features.h"
 #include "core/pipeline.h"
@@ -8,6 +9,7 @@
 #include "mesh/model.h"
 #include "platform/clock.h"
 #include "platform/decoder.h"
+#include "platform/encoder.h"
 #include "platform/mpd.h"
 #include "platform/speaker.h"
 #include "platform/window.h"
@@ -180,15 +182,18 @@ typedef struct {
     const char *modelPath; // NULL draws the scene without a mesh
     bool followMpd;        // take the music from mpd instead of playing it
     const char *library;   // the directory mpd's paths are relative to
+    const char *videoPath; // write an mp4 instead of opening a window
 } Options;
 
 static void print_usage(const char *program) {
     fprintf(stderr,
             "ERROR: usage %s [track.mp3] [--model file.obj]\n"
             "            %s --mpd --library DIR [--model file.obj]\n"
-            "  --mpd follows mpd's playback (MPD_HOST, MPD_PORT; default "
-            "127.0.0.1:6600)\n",
-            program, program);
+            "            %s track.mp3 --render out.mp4 [--model file.obj]\n"
+            "  --mpd    follows mpd's playback (MPD_HOST, MPD_PORT; default "
+            "127.0.0.1:6600)\n"
+            "  --render writes a video instead of opening a window\n",
+            program, program, program);
 }
 
 // mpd's own environment variables, so this behaves like every other mpd
@@ -236,6 +241,9 @@ static bool parse_options(int argc, char **argv, Options *outOptions) {
         } else if (strcmp(argument, "--library") == 0) {
             if (!take_path(argc, argv, &i, &outOptions->library))
                 return false;
+        } else if (strcmp(argument, "--render") == 0) {
+            if (!take_path(argc, argv, &i, &outOptions->videoPath))
+                return false;
         } else if (strcmp(argument, "--mpd") == 0) {
             outOptions->followMpd = true;
         } else if (argument[0] == '-') {
@@ -264,6 +272,16 @@ static bool options_are_consistent(const Options *options) {
         fprintf(stderr, "ERROR: --library only means something with --mpd\n");
         return false;
     }
+    if (options->videoPath != NULL && options->track == NULL) {
+        fprintf(stderr, "ERROR: --render needs a track to render and to take "
+                        "the audio from\n");
+        return false;
+    }
+    if (options->videoPath != NULL && options->followMpd) {
+        fprintf(stderr, "ERROR: --render cannot follow mpd: a render runs as "
+                        "fast as it can, and mpd plays in real time\n");
+        return false;
+    }
     if (options->followMpd && options->track != NULL) {
         fprintf(stderr,
                 "ERROR: --mpd follows mpd's own playback, so it takes no "
@@ -286,14 +304,16 @@ static bool load_model(const Options *options, Model *model) {
 // A track that was named but cannot be decoded ends the program: quietly
 // showing the idle animation instead would hide a mistyped filename. A
 // missing audio *device* does not -- the demo still runs, it just has no
-// music to measure.
+// music to measure. A render opens no device at all: ffmpeg takes the audio
+// straight from the file, and nothing is played out loud.
 static bool open_playback(const Options *options, Playback *playback) {
     FeatureTracker_Init(&playback->tracker);
     if (options->track == NULL)
         return true;
     if (!Decoder_LoadTrack(options->track, &playback->track))
         return false;
-    playback->hasAudio = Speaker_Open(playback->track.sampleRate);
+    if (options->videoPath == NULL)
+        playback->hasAudio = Speaker_Open(playback->track.sampleRate);
     return true;
 }
 
@@ -303,20 +323,45 @@ static FrameSource playback_source(Playback *playback) {
         .name = "track", .Next = playback_next, .state = playback};
 }
 
-static bool open_output(Pipeline **outPipeline) {
+// A render needs no window, and asking for one would fail on a machine with
+// no display -- which is exactly where a long render wants to run.
+static bool open_output(const Options *options, Pipeline **outPipeline) {
     int effectCount = 0;
     const Plugin *const *effects = Effects_Default(&effectCount);
     *outPipeline =
         Pipeline_Create(FRAME_WIDTH, FRAME_HEIGHT, effects, effectCount);
-    return *outPipeline != NULL &&
+    if (*outPipeline == NULL)
+        return false;
+    return options->videoPath != NULL ||
            Window_Open("cg-project", FRAME_WIDTH, FRAME_HEIGHT, WINDOW_SCALE);
 }
 
-static bool run_show(Pipeline *pipeline, FrameSource source,
+static bool run_show(Pipeline *pipeline, FrameSource source, FrameSink sink,
                      const Model *model) {
-    FrameSink sink = {
-        .name = "window", .Present = window_present, .state = NULL};
     return Show_Run(pipeline, build_scene(model), &CAMERA, &source, &sink);
+}
+
+// Everything a render needs beyond the shared pieces: the frames come off
+// the track at a fixed rate and go into ffmpeg.
+static bool render_to_video(const Options *options, Pipeline *pipeline,
+                            const AudioTrack *track, const Model *model) {
+    Encoder *encoder =
+        Encoder_Open(options->videoPath, options->track, SHOW_FPS);
+    if (encoder == NULL)
+        return false;
+
+    RenderSource source;
+    RenderSink sink;
+    RenderSource_Init(&source, track);
+    RenderSink_Init(&sink, encoder, track);
+
+    bool shown = run_show(pipeline, Render_FramesFrom(&source),
+                          Render_FramesTo(&sink), model);
+    bool finished = Encoder_Close(encoder);
+    fprintf(stderr, "\n");
+    if (shown && finished)
+        fprintf(stderr, "wrote %s\n", options->videoPath);
+    return shown && finished;
 }
 
 int main(int argc, char **argv) {
@@ -334,16 +379,22 @@ int main(int argc, char **argv) {
     Pipeline *pipeline = NULL;
 
     bool ok = mpd_port(&port) && load_model(&options, &model) &&
-              open_playback(&options, &playback) && open_output(&pipeline);
+              open_playback(&options, &playback) &&
+              open_output(&options, &pipeline);
+    const Model *mesh = options.modelPath != NULL ? &model : NULL;
+
     if (ok && options.followMpd) {
         follow = Follow_Create(mpd_host(), port, options.library);
         ok = follow != NULL;
     }
-    if (ok) {
+    if (ok && options.videoPath != NULL)
+        ok = render_to_video(&options, pipeline, &playback.track, mesh);
+    else if (ok) {
+        FrameSink window = {
+            .name = "window", .Present = window_present, .state = NULL};
         FrameSource source = options.followMpd ? Follow_Source(follow)
                                                : playback_source(&playback);
-        ok = run_show(pipeline, source,
-                      options.modelPath != NULL ? &model : NULL);
+        ok = run_show(pipeline, source, window, mesh);
     }
 
     Speaker_Close();

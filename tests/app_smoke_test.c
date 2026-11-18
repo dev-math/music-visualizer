@@ -7,6 +7,7 @@
 #include "tests/check.h"
 
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -129,6 +130,50 @@ static int should_exit_when_the_track_ends(void) {
     return CHECK_RESULT();
 }
 
+// Rendering goes through ffmpeg, which lives in the dev image; an image
+// built before it was added there still has to be able to run the suite.
+static bool ffmpeg_is_installed(void) {
+    return system("command -v ffmpeg > /dev/null 2>&1") == 0;
+}
+
+static long file_size(const char *path) {
+    FILE *file = fopen(path, "rb");
+    if (file == NULL)
+        return -1;
+    fseek(file, 0, SEEK_END);
+    long size = ftell(file);
+    fclose(file);
+    return size;
+}
+
+// The whole of render mode, from a real file in to a real file out: no
+// window, no audio device, and it stops itself at the end of the music.
+static int should_render_a_track_to_a_video(void) {
+    if (!ffmpeg_is_installed()) {
+        fprintf(stderr, "    SKIP: ffmpeg is not installed in this image\n");
+        return CHECK_RESULT();
+    }
+
+    static const char *const VIDEO = "build/tests/app_smoke_out.mp4";
+    char *argv[] = {(char *)APP_BIN,
+                    "tests/fixtures/tone440.mp3",
+                    "--render",
+                    (char *)VIDEO,
+                    "--model",
+                    (char *)MODEL,
+                    NULL};
+    pid_t pid = start_app_argv(argv);
+    CHECK_AND_FAIL(pid != -1);
+
+    int status = wait_for_exit(pid);
+    CHECK_AND_FAIL(status != -1);
+    CHECK_AND_FAIL(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 0);
+    CHECK(file_size(VIDEO) > 0);
+    remove(VIDEO);
+    return CHECK_RESULT();
+}
+
 // Arguments it must turn down rather than start on, so a typo cannot end up
 // looking like a working run with no music in it.
 typedef struct {
@@ -180,7 +225,11 @@ int main(void) {
         {.name = "--mpd and a track of its own",
          .first = "--mpd",
          .second = "track.mp3"},
+        {.name = "--render with no track to render",
+         .first = "--render",
+         .second = "out.mp4"},
     };
     CHECK_EACH_CASE(refused, should_refuse_the_arguments);
+    CHECK_RUN(should_render_a_track_to_a_video);
     return CHECK_RESULT();
 }
