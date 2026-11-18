@@ -3,12 +3,29 @@
 #include <math.h>
 #include <stddef.h>
 
-// Band edges in Hz. Bin 0 (DC) is left out of every band: a constant offset
-// in the recording is not something anyone hears.
-static const float BASS_LOW_HZ = 20.0f;
-static const float BASS_HIGH_HZ = 250.0f;
-static const float MID_HIGH_HZ = 4000.0f;
-static const float TREBLE_HIGH_HZ = 16000.0f;
+// Band edges in Hz, lowest first. Bin 0 (DC) is left out of every band: a
+// constant offset in the recording is not something anyone hears.
+static const struct {
+    float low, high;
+} BANDS[FEATURES_BANDS] = {
+    {20.0f, 250.0f},
+    {250.0f, 4000.0f},
+    {4000.0f, 16000.0f},
+};
+
+// Below this a band is treated as silent rather than compared with its own
+// average. Two reasons it has to exist. In a gap between tracks the window
+// and its history are both near zero, and a ratio of one near-nothing to
+// another reads as ordinary music, leaving the visualiser twitching at
+// silence. And a band with no real content in it would otherwise sit at its
+// usual level like any other, so a pure bass tone would drive the treble.
+//
+// Measured, not guessed, over 1024-sample windows of a pure tone: real
+// content runs 9e-4 (amplitude 0.05, about as quiet as music gets before it
+// is inaudible) up to 3e-1 (amplitude 0.9), while the worst leakage into a
+// neighbouring band is 9.7e-6. This sits an order of magnitude above that
+// leakage and an order below the quietest content.
+static const float SILENT_ENERGY = 1.0e-4f;
 
 // How much louder than the recent average a window has to be to count as a
 // beat, and how fast a band falls back once the sound stops (1.0 would hold
@@ -119,20 +136,36 @@ static float follow(float previous, float current) {
     return previous * BAND_RELEASE + current * (1.0f - BAND_RELEASE);
 }
 
-static float history_average(const FeatureTracker *tracker) {
-    if (tracker->historyCount == 0)
+static float history_average(const BandHistory *history) {
+    if (history->count == 0)
         return 0.0f;
     float total = 0.0f;
-    for (int i = 0; i < tracker->historyCount; i++)
-        total += tracker->energyHistory[i];
-    return total / tracker->historyCount;
+    for (int i = 0; i < history->count; i++)
+        total += history->values[i];
+    return total / history->count;
 }
 
-static void remember_energy(FeatureTracker *tracker, float energy) {
-    tracker->energyHistory[tracker->nextSlot] = energy;
-    tracker->nextSlot = (tracker->nextSlot + 1) % FEATURES_HISTORY;
-    if (tracker->historyCount < FEATURES_HISTORY)
-        tracker->historyCount++;
+static void remember_energy(BandHistory *history, float energy) {
+    history->values[history->next] = energy;
+    history->next = (history->next + 1) % FEATURES_HISTORY;
+    if (history->count < FEATURES_HISTORY)
+        history->count++;
+}
+
+// How loud this window is for its band, against what that band has been
+// doing. Steady music of any loudness sits near 0.5, a band dropping out
+// falls towards 0 and a hit climbs towards 1.
+//
+// With no history yet the window is its own reference, so the first frame
+// of a track opens at the middle of the range instead of flashing to the
+// top while the average catches up.
+static float relative_level(float energy, const BandHistory *history) {
+    if (energy < SILENT_ENERGY)
+        return 0.0f;
+
+    float average = history_average(history);
+    float reference = average > SILENT_ENERGY ? average : energy;
+    return compress(energy / reference);
 }
 
 // A beat is a window whose bass energy stands well above the last second of
@@ -140,8 +173,9 @@ static void remember_energy(FeatureTracker *tracker, float energy) {
 // once instead of on every frame.
 static void detect_beat(FeatureTracker *tracker, float bassEnergy,
                         AudioFeatures *outFeatures) {
-    float average = history_average(tracker);
-    bool full = tracker->historyCount == FEATURES_HISTORY;
+    const BandHistory *history = &tracker->history[0];
+    float average = history_average(history);
+    bool full = history->count == FEATURES_HISTORY;
     float trigger = average * BEAT_THRESHOLD;
     bool over = full && average > 0.0f && bassEnergy > trigger;
 
@@ -182,20 +216,27 @@ AudioFeatures FeatureTracker_Update(FeatureTracker *tracker,
     Features_Spectrum(window, count, magnitudes);
     remember_spectrum(tracker, magnitudes, count / 2);
 
-    float bassEnergy =
-        band_energy(magnitudes, count, sampleRate, BASS_LOW_HZ, BASS_HIGH_HZ);
-    tracker->bass = follow(tracker->bass, compress(bassEnergy));
-    tracker->mid =
-        follow(tracker->mid, compress(band_energy(magnitudes, count, sampleRate,
-                                                  BASS_HIGH_HZ, MID_HIGH_HZ)));
-    tracker->treble = follow(
-        tracker->treble, compress(band_energy(magnitudes, count, sampleRate,
-                                              MID_HIGH_HZ, TREBLE_HIGH_HZ)));
+    float energy[FEATURES_BANDS];
+    float level[FEATURES_BANDS];
+    for (int band = 0; band < FEATURES_BANDS; band++) {
+        energy[band] = band_energy(magnitudes, count, sampleRate,
+                                   BANDS[band].low, BANDS[band].high);
+        level[band] = relative_level(energy[band], &tracker->history[band]);
+    }
+
+    tracker->bass = follow(tracker->bass, level[0]);
+    tracker->mid = follow(tracker->mid, level[1]);
+    tracker->treble = follow(tracker->treble, level[2]);
 
     AudioFeatures features = {tracker->bass, tracker->mid, tracker->treble,
                               false, 0.0f};
-    detect_beat(tracker, bassEnergy, &features);
-    remember_energy(tracker, bassEnergy);
+    // Beats are measured on the bass band's raw energy, not its level: the
+    // level is already relative to the same average the beat test uses, and
+    // comparing a ratio against a ratio would flatten the hit away.
+    detect_beat(tracker, energy[0], &features);
+
+    for (int band = 0; band < FEATURES_BANDS; band++)
+        remember_energy(&tracker->history[band], energy[band]);
     return features;
 }
 

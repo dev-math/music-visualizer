@@ -190,6 +190,13 @@ static int should_fire_once_per_hit(void) {
 
 // Requirement 7: a beat has to reach the scene in well under a second. One
 // window is ~23 ms, so a hit must be visible on the very next frame.
+//
+// The old form of this test asked for the hit to be twice the settled
+// level, which was a fair demand of an absolute measure but is impossible
+// for a relative one: steady music of ANY loudness settles near the middle
+// of the range, so twice that is off the top of it. What a relative band
+// owes is that it sits mid-range while the level holds and goes close to
+// the top on a hit, one window later.
 static int should_react_to_a_hit_immediately(void) {
     float quiet[N], loud[N];
     FeatureTracker tracker;
@@ -201,9 +208,56 @@ static int should_react_to_a_hit_immediately(void) {
     for (int i = 0; i < FEATURES_HISTORY; i++)
         last = FeatureTracker_Update(&tracker, quiet, N, RATE);
     float quietBass = last.bass;
+    CHECK(quietBass > 0.3f && quietBass < 0.7f);
 
     AudioFeatures hit = FeatureTracker_Update(&tracker, loud, N, RATE);
-    CHECK(hit.bass > quietBass * 2.0f);
+    CHECK(hit.bass > 0.9f);
+    CHECK(hit.bass > quietBass);
+    return CHECK_RESULT();
+}
+
+// The whole reason the bands are relative. The same music, mastered loud
+// and mastered quiet, has to drive the scene the same way -- under the old
+// absolute measure the loud one pinned every band near the top of its range
+// and stopped moving, while a quiet recording barely left the bottom.
+static int should_report_the_same_level_for_loud_and_quiet_music(void) {
+    float loud[N], quiet[N];
+    fill_sine(loud, N, 60.0f, 0.90f);
+    fill_sine(quiet, N, 60.0f, 0.02f);
+
+    FeatureTracker loudTracker, quietTracker;
+    FeatureTracker_Init(&loudTracker);
+    FeatureTracker_Init(&quietTracker);
+
+    AudioFeatures loudly = {0}, quietly = {0};
+    for (int i = 0; i < FEATURES_HISTORY; i++) {
+        loudly = FeatureTracker_Update(&loudTracker, loud, N, RATE);
+        quietly = FeatureTracker_Update(&quietTracker, quiet, N, RATE);
+    }
+
+    // A factor of 45 in amplitude, which is some 2000 in energy.
+    CHECK(fabsf(loudly.bass - quietly.bass) < 0.05f);
+    return CHECK_RESULT();
+}
+
+// A band that stops carrying anything has to fall, or "relative to its own
+// average" would mean every band always reads the same.
+static int should_fall_when_a_band_drops_out(void) {
+    float tone[N], silence[N] = {0};
+    fill_sine(tone, N, 60.0f, 0.50f);
+
+    FeatureTracker tracker;
+    FeatureTracker_Init(&tracker);
+
+    AudioFeatures playing = {0};
+    for (int i = 0; i < FEATURES_HISTORY; i++)
+        playing = FeatureTracker_Update(&tracker, tone, N, RATE);
+    CHECK(playing.bass > 0.3f);
+
+    AudioFeatures stopped = {0};
+    for (int i = 0; i < FEATURES_HISTORY; i++)
+        stopped = FeatureTracker_Update(&tracker, silence, N, RATE);
+    CHECK(stopped.bass < 0.05f);
     return CHECK_RESULT();
 }
 
@@ -284,6 +338,8 @@ int main(void) {
     CHECK_RUN(should_stay_quiet_without_sound);
     CHECK_RUN(should_fire_once_per_hit);
     CHECK_RUN(should_react_to_a_hit_immediately);
+    CHECK_RUN(should_report_the_same_level_for_loud_and_quiet_music);
+    CHECK_RUN(should_fall_when_a_band_drops_out);
     CHECK_RUN(should_keep_bands_inside_the_unit_range);
     CHECK_RUN(should_animate_without_music);
     CHECK_RUN(should_keep_the_spectrum_it_measured);

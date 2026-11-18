@@ -11,8 +11,22 @@
 // band still has a few cycles in it.
 enum { FEATURES_WINDOW = 1024 };
 
-// Band energies, compressed into [0, 1) by x / (1 + x), then smoothed with a
-// fast attack and a slow release so the scene snaps to a hit and eases back.
+// How many bands the tracker splits the spectrum into. Three, and the ranges
+// are the ones below.
+enum { FEATURES_BANDS = 3 };
+
+// Band levels in [0, 1), each one a measure of how loud that band is
+// compared with its OWN recent average rather than an absolute energy, then
+// smoothed with a fast attack and a slow release so the scene snaps to a hit
+// and eases back.
+//
+// Relative is the whole point: energy has no meaningful scale, so an
+// absolute measure sits pinned near the top of its range on a loud master
+// and near the bottom on a quiet recording, and either way stops moving.
+// Measured against its own average, a band reads about 0.5 through steady
+// music of any loudness, falls when that band drops out and climbs towards
+// 1 on a hit -- which is the same trick Milkdrop and projectM use, where a
+// band is published as a ratio to a running mean.
 typedef struct {
     float bass;   // 20-250 Hz
     float mid;    // 250-4000 Hz
@@ -24,16 +38,25 @@ typedef struct {
     float beatStrength;
 } AudioFeatures;
 
-// About a second of windows: the running average a beat is measured against.
+// About a second of windows: the running average a band and a beat are
+// measured against.
 enum { FEATURES_HISTORY = 43 };
+
+// One band's recent energy, as a ring of the last FEATURES_HISTORY windows.
+// The current window is compared against the mean of the ones before it and
+// only then added, so a hit stands against the run-up to it rather than
+// against itself.
+typedef struct {
+    float values[FEATURES_HISTORY];
+    int next;
+    int count;
+} BandHistory;
 
 // Beat detection compares against recent history, so the caller keeps this
 // between frames. It allocates nothing, so it is a plain value: declare one,
 // initialise it, pass its address.
 typedef struct {
-    float energyHistory[FEATURES_HISTORY];
-    int nextSlot;
-    int historyCount;
+    BandHistory history[FEATURES_BANDS];
     float bass, mid, treble;
     bool wasOverThreshold;
     // The spectrum of the window last measured, kept so a scene can draw it
