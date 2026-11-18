@@ -1,7 +1,12 @@
 #include "platform/mpd.h"
 #include "tests/check.h"
 
+#include <netinet/in.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 // Real replies, captured from mpd 0.24 by sending `status` and `currentsong`
 // as one command list. Keys we do not know about are in here on purpose:
@@ -155,6 +160,173 @@ static int should_reject_a_picture_header(const RejectedCase *c) {
     return CHECK_RESULT();
 }
 
+// --- a fake mpd, so the socket half is tested too ---------------------
+//
+// Everything above parses text that was already in hand. Reading a picture is
+// the other half: a header, then a counted run of bytes, then the next
+// request, several times over. None of that can be reached without something
+// on the other end of a socket, so here is just enough of a server -- a child
+// process answering on a loopback port the kernel chose.
+
+enum { FAKE_PICTURE_SIZE = 300, FAKE_CHUNK = 128 };
+
+// The picture the fake serves. The run of bytes spelling "\nOK\n" in the
+// middle of it is the whole point: that is a reply terminator, and a reader
+// that scanned for one instead of counting the bytes the header promised
+// would stop there and return a fifth of the picture.
+static void fill_fake_picture(uint8_t *out) {
+    for (int at = 0; at < FAKE_PICTURE_SIZE; at++)
+        out[at] = (uint8_t)(at * 7 + 1);
+    memcpy(out + FAKE_PICTURE_SIZE / 2, "\nOK\n", 4);
+}
+
+static bool fake_line(int socketHandle, char *out, size_t size) {
+    size_t filled = 0;
+    while (filled + 1 < size) {
+        char byte = 0;
+        if (recv(socketHandle, &byte, 1, 0) != 1)
+            return false;
+        if (byte == '\n') {
+            out[filled] = '\0';
+            return true;
+        }
+        out[filled++] = byte;
+    }
+    return false;
+}
+
+static void fake_serve_chunk(int socketHandle, const uint8_t *picture,
+                             const char *request) {
+    const char *space = strrchr(request, ' ');
+    long at = space != NULL ? strtol(space + 1, NULL, 10) : 0;
+    long left = FAKE_PICTURE_SIZE - at;
+    if (at < 0 || left <= 0) {
+        send(socketHandle, "ACK [50@0] {readpicture} No such song\n", 38, 0);
+        return;
+    }
+
+    long chunk = left < FAKE_CHUNK ? left : FAKE_CHUNK;
+    char header[64];
+    int written = snprintf(header, sizeof header,
+                           "size: %d\ntype: image/jpeg\nbinary: %ld\n",
+                           FAKE_PICTURE_SIZE, chunk);
+    send(socketHandle, header, (size_t)written, 0);
+    send(socketHandle, picture + at, (size_t)chunk, 0);
+    send(socketHandle, "\nOK\n", 4, 0);
+}
+
+// Answers until the client hangs up. Runs in a child, so nothing it does can
+// upset the test process.
+static void fake_mpd(int listening) {
+    int talking = accept(listening, NULL, NULL);
+    if (talking < 0)
+        _exit(1);
+
+    uint8_t picture[FAKE_PICTURE_SIZE];
+    fill_fake_picture(picture);
+    send(talking, "OK MPD 0.24.0\n", 14, 0);
+
+    char request[512];
+    while (fake_line(talking, request, sizeof request)) {
+        if (strncmp(request, "readpicture", 11) == 0)
+            fake_serve_chunk(talking, picture, request);
+        else if (strncmp(request, "binarylimit", 11) == 0)
+            send(talking, "OK\n", 3, 0);
+        else
+            send(talking, "ACK [5@0] {} unknown\n", 21, 0);
+    }
+    close(talking);
+    _exit(0);
+}
+
+// Opens a loopback socket on whatever port is free and reports which.
+static int listen_anywhere(int *outPort) {
+    int listening = socket(AF_INET, SOCK_STREAM, 0);
+    if (listening < 0)
+        return -1;
+
+    struct sockaddr_in wanted = {.sin_family = AF_INET,
+                                 .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+                                 .sin_port = 0};
+    struct sockaddr_in given;
+    socklen_t size = sizeof given;
+    if (bind(listening, (struct sockaddr *)&wanted, sizeof wanted) < 0 ||
+        listen(listening, 1) < 0 ||
+        getsockname(listening, (struct sockaddr *)&given, &size) < 0) {
+        close(listening);
+        return -1;
+    }
+    *outPort = ntohs(given.sin_port);
+    return listening;
+}
+
+// The picture arrives whole, in order, across as many round trips as it
+// takes -- three, here, which is what makes this more than a smoke test.
+static int should_read_a_picture_chunk_by_chunk(void) {
+    int port = 0;
+    int listening = listen_anywhere(&port);
+    CHECK_AND_FAIL(listening >= 0);
+
+    pid_t child = fork();
+    CHECK_AND_FAIL(child >= 0);
+    if (child == 0)
+        fake_mpd(listening); // never returns
+    close(listening);
+
+    Mpd *mpd = Mpd_Connect("127.0.0.1", port);
+    CHECK_AND_FAIL(mpd != NULL);
+
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    MpdPicture answer = Mpd_ReadPicture(mpd, "Album/Song.mp3", &bytes, &size);
+    Mpd_Close(mpd);
+    waitpid(child, NULL, 0);
+
+    CHECK_AND_FAIL(answer == MPD_PICTURE_READ);
+    CHECK_AND_FAIL(bytes != NULL);
+    CHECK_AND_FAIL(size == (size_t)FAKE_PICTURE_SIZE);
+
+    uint8_t expected[FAKE_PICTURE_SIZE];
+    fill_fake_picture(expected);
+    CHECK(memcmp(bytes, expected, sizeof expected) == 0);
+
+    free(bytes);
+    return CHECK_RESULT();
+}
+
+// A server that hangs up mid-conversation must report a broken connection,
+// not a picture and not a quiet "there is none": the caller reconnects on the
+// one and gives up on the other.
+static int should_report_a_connection_that_died(void) {
+    int port = 0;
+    int listening = listen_anywhere(&port);
+    CHECK_AND_FAIL(listening >= 0);
+
+    pid_t child = fork();
+    CHECK_AND_FAIL(child >= 0);
+    if (child == 0) {
+        int talking = accept(listening, NULL, NULL);
+        send(talking, "OK MPD 0.24.0\n", 14, 0);
+        close(talking);
+        _exit(0);
+    }
+    close(listening);
+
+    Mpd *mpd = Mpd_Connect("127.0.0.1", port);
+    CHECK_AND_FAIL(mpd != NULL);
+
+    uint8_t *bytes = (uint8_t *)1;
+    size_t size = 1;
+    MpdPicture answer = Mpd_ReadPicture(mpd, "Album/Song.mp3", &bytes, &size);
+    Mpd_Close(mpd);
+    waitpid(child, NULL, 0);
+
+    CHECK(answer == MPD_PICTURE_BROKEN);
+    CHECK(bytes == NULL);
+    CHECK(size == 0u);
+    return CHECK_RESULT();
+}
+
 int main(void) {
     CHECK_RUN(should_read_a_playing_song);
     CHECK_RUN(should_read_a_paused_song);
@@ -204,5 +376,8 @@ int main(void) {
         {.name = "nothing", .response = ""},
     };
     CHECK_EACH_CASE(badHeaders, should_reject_a_picture_header);
+
+    CHECK_RUN(should_read_a_picture_chunk_by_chunk);
+    CHECK_RUN(should_report_a_connection_that_died);
     return CHECK_RESULT();
 }

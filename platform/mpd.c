@@ -177,7 +177,12 @@ static bool read_reply(int socketHandle, char *out, size_t size) {
 bool Mpd_SendAll(int socketHandle, const char *text) {
     size_t left = strlen(text);
     while (left > 0) {
-        ssize_t sent = send(socketHandle, text, left, 0);
+        // MSG_NOSIGNAL, because writing to a connection the server has
+        // already closed raises SIGPIPE, and the default for that signal is
+        // to kill the process. A visualizer that died because mpd restarted
+        // would be exactly the thing this module exists to avoid: the error
+        // has to come back as EPIPE so the caller can reconnect.
+        ssize_t sent = send(socketHandle, text, left, MSG_NOSIGNAL);
         if (sent <= 0) {
             fprintf(stderr, "ERROR: cannot talk to mpd: %s\n", strerror(errno));
             return false;
