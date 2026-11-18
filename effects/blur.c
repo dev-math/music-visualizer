@@ -62,10 +62,13 @@ static void *blur_create(int width, int height) {
     return malloc((size_t)width * (size_t)height * sizeof(Color));
 }
 
+// A preset that wants a sharp picture pays nothing for the blur: skipping
+// the pass saves two reads and a write per pixel, which at this frame size
+// is most of a millisecond.
 static void blur_render(void *state, Framebuffer *fb,
                         const FrameContext *frame) {
-    (void)frame;
-    Blur_Apply(fb, state);
+    for (int pass = 0; pass < frame->params.visual.blurPasses; pass++)
+        Blur_Apply(fb, state);
 }
 
 const Plugin *Blur_Plugin(void) {

@@ -68,6 +68,16 @@ static const SceneCamera CAMERA = {.distance = 5.5f,
                                    .bindings = CAMERA_BINDINGS,
                                    .bindingCount = 2};
 
+// What the demo scene asks the effect chain for. These were constants inside
+// the effects until presets needed to differ: the numbers are the same ones,
+// read back as a preset's worth of motion.
+static const VisualKnobs DEMO_VISUAL = {
+    .zoomRate = 0.015f, // a slow drift outward
+    .fade = 0.06f,      // a medium trail
+    .blurPasses = 1,
+    .audioGain = 1.0f,
+};
+
 // A cylinder of standing waves: the bass deepens the ripple and time moves it
 // around, so the geometry itself breathes rather than just being scaled.
 static Vector3f ripple(float u, float v, const FrameParams *params) {
@@ -340,7 +350,9 @@ static bool open_output(const Options *options, Pipeline **outPipeline) {
 
 static bool run_show(Pipeline *pipeline, FrameSource source, FrameSink sink,
                      const Model *model) {
-    return Show_Run(pipeline, build_scene(model), &CAMERA, &source, &sink);
+    ShowScene scene = {
+        .root = build_scene(model), .camera = &CAMERA, .visual = DEMO_VISUAL};
+    return Show_Run(pipeline, &scene, &source, &sink);
 }
 
 // Everything a render needs beyond the shared pieces: the frames come off

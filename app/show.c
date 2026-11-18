@@ -30,10 +30,10 @@ float FrameClock_Advance(FrameClock *clock, double now) {
     return clock->seconds;
 }
 
-bool Show_Run(Pipeline *pipeline, const SceneNode *root,
-              const SceneCamera *camera, const FrameSource *source,
-              const FrameSink *sink) {
-    assert(pipeline != NULL && root != NULL && camera != NULL);
+bool Show_Run(Pipeline *pipeline, const ShowScene *scene,
+              const FrameSource *source, const FrameSink *sink) {
+    assert(pipeline != NULL && scene != NULL);
+    assert(scene->root != NULL && scene->camera != NULL);
     assert(source != NULL && source->Next != NULL);
     assert(sink != NULL && sink->Present != NULL);
 
@@ -47,11 +47,13 @@ bool Show_Run(Pipeline *pipeline, const SceneNode *root,
         if (!source->Next(source->state, &params))
             return true;
 
-        // The source says what the music is doing; what the viewer has asked
-        // for on top of that is the loop's own business.
+        // The source says what the music is doing; what the scene wants done
+        // with it, and what the viewer has asked for on top of that, is the
+        // loop's own business.
+        params.visual = scene->visual;
         params.wireframe = wireframe;
         const Framebuffer *frame =
-            Pipeline_RenderFrame(pipeline, root, camera, &params);
+            Pipeline_RenderFrame(pipeline, scene->root, scene->camera, &params);
 
         ShowInput input = {0};
         if (!sink->Present(sink->state, frame, &params, &input))

@@ -152,21 +152,99 @@ static int should_turn_the_frame(void) {
     return CHECK_RESULT();
 }
 
-// The music has to actually move it, and the resting values have to keep it
-// moving when the track is quiet.
+// The preset sets the resting motion and the music moves it from there.
 static int should_be_driven_by_the_music(void) {
     AudioFeatures silent = {0};
     AudioFeatures loud = {.bass = 1.0f, .mid = 1.0f, .beat = true};
+    VisualKnobs drifting = {
+        .zoomRate = 0.015f, .fade = 0.06f, .audioGain = 1.0f};
 
-    FeedbackWarp quiet = Feedback_WarpFor(&silent);
-    FeedbackWarp driven = Feedback_WarpFor(&loud);
+    FeedbackWarp quiet = Feedback_WarpFor(&drifting, &silent);
+    FeedbackWarp driven = Feedback_WarpFor(&drifting, &loud);
 
-    CHECK(quiet.zoom > 1.0f); // still drifts in silence
+    CHECK(quiet.zoom > 1.0f); // the preset's own drift, with no music
     CHECK(quiet.radians == 0.0f);
     CHECK(quiet.decay > 0.0f && quiet.decay < 1.0f);
 
     CHECK(driven.zoom > quiet.zoom);
     CHECK(driven.radians > quiet.radians);
+    return CHECK_RESULT();
+}
+
+// A preset that asks for nothing gets nothing: no zoom, no turn, no fade.
+// Zero has to mean "leave the frame alone", or every scene would need to
+// remember to neutralise the chain.
+static int should_leave_the_frame_alone_without_knobs(void) {
+    VisualKnobs none = {0};
+    AudioFeatures loud = {.bass = 1.0f, .mid = 1.0f, .beat = true};
+
+    FeedbackWarp warp = Feedback_WarpFor(&none, &loud);
+    CHECK(warp.zoom == 1.0f);
+    CHECK(warp.radians == 0.0f);
+    CHECK(warp.decay == 1.0f);
+    return CHECK_RESULT();
+}
+
+// audioGain is what makes a calm preset stay calm through a loud passage.
+static int should_scale_the_music_by_the_presets_gain(void) {
+    AudioFeatures loud = {.bass = 1.0f, .mid = 1.0f, .beat = true};
+    VisualKnobs calm = {.audioGain = 0.25f};
+    VisualKnobs frantic = {.audioGain = 2.0f};
+
+    FeedbackWarp gentle = Feedback_WarpFor(&calm, &loud);
+    FeedbackWarp wild = Feedback_WarpFor(&frantic, &loud);
+
+    CHECK(gentle.zoom > 1.0f && gentle.zoom < wild.zoom);
+    CHECK(gentle.radians > 0.0f && gentle.radians < wild.radians);
+    return CHECK_RESULT();
+}
+
+// The pivot is what lets a preset spin about a corner instead of the middle.
+static int should_pivot_where_the_preset_asked(void) {
+    enum { SIDE = 16 };
+    Framebuffer *previous = Framebuffer_Create(SIDE, SIDE);
+    Framebuffer *fb = Framebuffer_Create(SIDE, SIDE);
+    CHECK_AND_FAIL(previous != NULL && fb != NULL);
+
+    // One bright pixel in the top-left corner, and a zoom that pivots there:
+    // the corner is the one point a zoom about it cannot move.
+    Framebuffer_Clear(previous, BLACK);
+    Framebuffer_PutPixel(previous, (Pixel){0, 0}, WHITE);
+
+    FeedbackWarp corner = {
+        .zoom = 2.0f, .decay = 1.0f, .pivotX = -1.0f, .pivotY = -1.0f};
+    Feedback_Apply(fb, previous, corner);
+    CHECK(Framebuffer_Pixels(fb)[0] == WHITE);
+
+    // About the middle instead, that corner pixel is pulled away from it.
+    FeedbackWarp middle = {.zoom = 2.0f, .decay = 1.0f};
+    Feedback_Apply(fb, previous, middle);
+    CHECK(Framebuffer_Pixels(fb)[0] != WHITE);
+
+    Framebuffer_Destroy(previous);
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// Drift pans the whole image: a frame full of colour, moved right, has to
+// leave the left edge empty.
+static int should_pan_the_frame_by_the_drift(void) {
+    enum { SIDE = 16 };
+    Framebuffer *previous = Framebuffer_Create(SIDE, SIDE);
+    Framebuffer *fb = Framebuffer_Create(SIDE, SIDE);
+    CHECK_AND_FAIL(previous != NULL && fb != NULL);
+
+    Framebuffer_Clear(previous, WHITE);
+    FeedbackWarp rightwards = {
+        .zoom = 1.0f, .decay = 1.0f, .driftX = 4.0f / SIDE};
+    Feedback_Apply(fb, previous, rightwards);
+
+    const Color *pixels = Framebuffer_Pixels(fb);
+    CHECK(pixels[0] == BLACK);        // nothing has moved in yet
+    CHECK(pixels[SIDE / 2] == WHITE); // the middle is still covered
+
+    Framebuffer_Destroy(previous);
+    Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
@@ -209,7 +287,12 @@ static int should_run_through_a_chain(void) {
     PluginChain *chain = PluginChain_Create(plugins, 1, WIDTH, HEIGHT);
     CHECK_AND_FAIL(chain != NULL);
 
-    FrameContext frame = {.params = {.seconds = 1.0f}, .previous = previous};
+    // The chain does what the preset asks of it, so the preset has to ask
+    // for something: the fade is what makes this frame darker than the last.
+    FrameContext frame = {
+        .params = {.seconds = 1.0f,
+                   .visual = {.zoomRate = 0.015f, .fade = 0.06f}},
+        .previous = previous};
     PluginChain_Render(chain, fb, &frame);
 
     // Dimmed, so no longer white, but the middle is still lit.
@@ -241,5 +324,10 @@ int main(void) {
     CHECK_RUN(should_abort_on_mismatched_frames);
     CHECK_RUN(should_describe_itself_as_a_plugin);
     CHECK_RUN(should_run_through_a_chain);
+    CHECK_RUN(should_leave_the_frame_alone_without_knobs);
+    CHECK_RUN(should_scale_the_music_by_the_presets_gain);
+    CHECK_RUN(should_pivot_where_the_preset_asked);
+    CHECK_RUN(should_pan_the_frame_by_the_drift);
+
     return CHECK_RESULT();
 }

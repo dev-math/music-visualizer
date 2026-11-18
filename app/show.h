@@ -61,11 +61,19 @@ typedef struct {
     void *state;
 } FrameSink;
 
+// What is on screen: the scene, the camera looking at it, and what the
+// effect chain should do with the frame. Those three travel together --
+// a preset is exactly this -- so they are handed over as one thing.
+typedef struct {
+    const SceneNode *root;
+    const SceneCamera *camera;
+    VisualKnobs visual;
+} ShowScene;
+
 // Runs until the source runs out or the viewer quits, rendering one frame per
 // turn through the pipeline and handing it to the sink. Returns false only if
 // the sink failed; running out of music is a complete show, not an error.
-bool Show_Run(Pipeline *pipeline, const SceneNode *root,
-              const SceneCamera *camera, const FrameSource *source,
-              const FrameSink *sink);
+bool Show_Run(Pipeline *pipeline, const ShowScene *scene,
+              const FrameSource *source, const FrameSink *sink);
 
 #endif

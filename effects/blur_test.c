@@ -137,7 +137,10 @@ static int should_run_as_a_plugin(void) {
     CHECK(Blur_Plugin()->Create != NULL);
     CHECK(Blur_Plugin()->Destroy != NULL);
 
-    FrameContext frame = {.params = {0}, .previous = NULL};
+    // How soft the frame is, is the preset's call, so it has to ask for the
+    // pass before anything is spread.
+    FrameContext frame = {.params = {.visual = {.blurPasses = 1}},
+                          .previous = NULL};
     PluginChain_Render(chain, fb, &frame);
     CHECK(pixel_at(fb, 7, 4) != BLACK);
 
@@ -154,12 +157,67 @@ static int should_abort_without_scratch(void) {
     return CHECK_RESULT();
 }
 
+// A preset that wants a sharp picture gets the frame back untouched, and
+// pays nothing for the pass it did not ask for.
+static int should_leave_the_frame_alone_without_a_pass(void) {
+    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+    paint(fb, BLACK);
+    Framebuffer_PutPixel(fb, (Pixel){8, 4}, WHITE);
+
+    const Plugin *const plugins[] = {Blur_Plugin()};
+    PluginChain *chain = PluginChain_Create(plugins, 1, WIDTH, HEIGHT);
+    CHECK_AND_FAIL(chain != NULL);
+
+    FrameContext frame = {.params = {0}, .previous = NULL};
+    PluginChain_Render(chain, fb, &frame);
+
+    CHECK(pixel_at(fb, 8, 4) == WHITE);
+    CHECK(pixel_at(fb, 7, 4) == BLACK);
+
+    PluginChain_Destroy(chain);
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// Two passes spread the light further than one: that is the whole of what
+// the knob means.
+static int should_spread_further_with_a_second_pass(void) {
+    Framebuffer *once = Framebuffer_Create(WIDTH, HEIGHT);
+    Framebuffer *twice = Framebuffer_Create(WIDTH, HEIGHT);
+    CHECK_AND_FAIL(once != NULL && twice != NULL);
+    paint(once, BLACK);
+    paint(twice, BLACK);
+    Framebuffer_PutPixel(once, (Pixel){8, 4}, WHITE);
+    Framebuffer_PutPixel(twice, (Pixel){8, 4}, WHITE);
+
+    const Plugin *const plugins[] = {Blur_Plugin()};
+    PluginChain *chain = PluginChain_Create(plugins, 1, WIDTH, HEIGHT);
+    CHECK_AND_FAIL(chain != NULL);
+
+    FrameContext single = {.params = {.visual = {.blurPasses = 1}}};
+    FrameContext doubled = {.params = {.visual = {.blurPasses = 2}}};
+    PluginChain_Render(chain, once, &single);
+    PluginChain_Render(chain, twice, &doubled);
+
+    // Two pixels out, only the twice-blurred frame has reached.
+    CHECK(pixel_at(once, 6, 4) == BLACK);
+    CHECK(pixel_at(twice, 6, 4) != BLACK);
+
+    PluginChain_Destroy(chain);
+    Framebuffer_Destroy(once);
+    Framebuffer_Destroy(twice);
+    return CHECK_RESULT();
+}
+
 int main(void) {
     CHECK_RUN(should_leave_a_flat_frame_alone);
     CHECK_RUN(should_spread_a_point_symmetrically);
     CHECK_RUN(should_conserve_brightness);
     CHECK_RUN(should_clamp_at_the_edges);
     CHECK_RUN(should_run_as_a_plugin);
+    CHECK_RUN(should_leave_the_frame_alone_without_a_pass);
+    CHECK_RUN(should_spread_further_with_a_second_pass);
     CHECK_RUN(should_abort_without_scratch);
     return CHECK_RESULT();
 }

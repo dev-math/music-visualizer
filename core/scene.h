@@ -13,6 +13,29 @@
 // nothing needs freeing. Rendering never writes to a node, which is what
 // lets a whole scene be declared `static const`.
 
+// What a preset asks the effect chain for. The names are Milkdrop's, but
+// these are *amounts* rather than absolutes, so an all-zero struct means
+// "leave the frame alone": there is no hidden default and nothing to forget
+// to set. Milkdrop's `zoom` is 1 + zoomRate and its `decay` is 1 - fade.
+//
+// A scene with no knobs set therefore has no trail at all, which is what
+// makes the chain's behaviour a property of the preset rather than of
+// constants buried in the effects.
+typedef struct {
+    float zoomRate; // of the frame pushed outward per frame; 0.015 drifts out
+    float spin;     // radians per frame about the pivot
+    // Where zoom and spin pivot: 0 is the middle of the frame, -1 and 1 its
+    // edges. Milkdrop's cx/cy run 0..1, so this is 2 * cx - 1.
+    float pivotX, pivotY;
+    // Constant pan, in fractions of the frame per frame; 0.01 moves the
+    // image a hundredth of the way across each frame.
+    float driftX, driftY;
+    float fade;         // brightness lost per frame; 0.06 is a medium trail
+    int blurPasses;     // 0 leaves it sharp, 1 is the soft pass, 2 softer
+    float paletteDrift; // tints walked per second even without a beat
+    float audioGain;    // how hard the music modulates the motion; 1 is normal
+} VisualKnobs;
+
 // What a frame knows about the world. Everything the music can drive reads
 // its numbers from here.
 typedef struct {
@@ -28,6 +51,8 @@ typedef struct {
     int sampleCount;
     const float *spectrum;
     int spectrumCount;
+
+    VisualKnobs visual; // what the effects should do with the frame
 } FrameParams;
 
 // Hands the scene the music the features were just measured from. A scene

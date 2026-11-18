@@ -3,9 +3,8 @@
 #include <math.h>
 #include <stddef.h>
 
-// Resting motion, so the trail still drifts when the track is quiet.
-static const float BASE_ZOOM = 1.015f;
-static const float BASE_DECAY = 0.94f;
+// How hard the music pulls on the motion, before the preset's audioGain
+// scales it. The resting motion itself is the preset's business now.
 static const float BASS_ZOOM = 0.05f;
 static const float BEAT_ZOOM = 0.04f;
 static const float MID_SPIN = 0.02f;
@@ -91,22 +90,29 @@ void Feedback_Apply(Framebuffer *fb, const Framebuffer *previous,
     // The inverse of the warp: for each pixel of the new frame, work out
     // where it came from in the old one. Going forwards would leave holes
     // wherever the zoom spread two source pixels apart.
-    float centreX = (float)(width - 1) / 2.0f;
-    float centreY = (float)(height - 1) / 2.0f;
+    float halfWidth = (float)(width - 1) / 2.0f;
+    float halfHeight = (float)(height - 1) / 2.0f;
+    float pivotX = halfWidth * (1.0f + warp.pivotX);
+    float pivotY = halfHeight * (1.0f + warp.pivotY);
     float turn = cosf(-warp.radians) / warp.zoom;
     float lift = sinf(-warp.radians) / warp.zoom;
     int decay = (int)(warp.decay * WEIGHT_ONE);
+
+    // Moving the image right means reading from further left, so the drift
+    // is subtracted from the source point.
+    float panX = -warp.driftX * (float)width;
+    float panY = -warp.driftY * (float)height;
 
     const Color *source = Framebuffer_Pixels(previous);
     Color *pixels = Framebuffer_PixelsMutable(fb);
     float maxX = (float)(width - 1), maxY = (float)(height - 1);
 
     for (int y = 0; y < height; y++) {
-        float offsetY = (float)y - centreY;
+        float offsetY = (float)y - pivotY;
         // Stepping x by one moves the source point by a constant, so the
         // rotation costs two additions per pixel instead of two products.
-        float sourceX = centreX - centreX * turn - offsetY * lift;
-        float sourceY = centreY - centreX * lift + offsetY * turn;
+        float sourceX = pivotX - pivotX * turn - offsetY * lift + panX;
+        float sourceY = pivotY - pivotX * lift + offsetY * turn + panY;
 
         for (int x = 0; x < width; x++) {
             Color sampled =
@@ -121,13 +127,22 @@ void Feedback_Apply(Framebuffer *fb, const Framebuffer *previous,
     }
 }
 
-FeedbackWarp Feedback_WarpFor(const AudioFeatures *audio) {
-    assert(audio != NULL);
+FeedbackWarp Feedback_WarpFor(const VisualKnobs *knobs,
+                              const AudioFeatures *audio) {
+    assert(knobs != NULL && audio != NULL);
+
     float beat = audio->beat ? 1.0f : 0.0f;
+    float gain = knobs->audioGain;
     return (FeedbackWarp){
-        .zoom = BASE_ZOOM + BASS_ZOOM * audio->bass + BEAT_ZOOM * beat,
-        .radians = MID_SPIN * audio->mid + BEAT_SPIN * beat,
-        .decay = BASE_DECAY,
+        .zoom = 1.0f + knobs->zoomRate +
+                gain * (BASS_ZOOM * audio->bass + BEAT_ZOOM * beat),
+        .radians =
+            knobs->spin + gain * (MID_SPIN * audio->mid + BEAT_SPIN * beat),
+        .decay = 1.0f - knobs->fade,
+        .pivotX = knobs->pivotX,
+        .pivotY = knobs->pivotY,
+        .driftX = knobs->driftX,
+        .driftY = knobs->driftY,
     };
 }
 
@@ -135,7 +150,9 @@ static void feedback_render(void *state, Framebuffer *fb,
                             const FrameContext *frame) {
     (void)state;
     assert(frame->previous != NULL);
-    Feedback_Apply(fb, frame->previous, Feedback_WarpFor(&frame->params.audio));
+    Feedback_Apply(
+        fb, frame->previous,
+        Feedback_WarpFor(&frame->params.visual, &frame->params.audio));
 }
 
 const Plugin *Feedback_Plugin(void) {

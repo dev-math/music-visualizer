@@ -1,5 +1,6 @@
 #include "effects/palette.h"
 #include <assert.h>
+#include <stdbool.h>
 #include <stdlib.h>
 
 // Tints as 8-bit fixed point: 256 leaves a channel alone. Each row sums to
@@ -17,6 +18,9 @@ static const int TINTS[PALETTE_STEPS][3] = {
 
 typedef struct {
     int step;
+    float drifted;     // fraction of the next tint walked on the preset's clock
+    float lastSeconds; // so the drift follows the frame's own time
+    bool started;
 } PaletteState;
 
 static int tint_between(int step, int channel, int mix) {
@@ -48,6 +52,29 @@ int Palette_Advance(int step, const AudioFeatures *audio) {
     return audio->beat ? (step + 1) % PALETTE_STEPS : step;
 }
 
+// A preset can walk the tints on its own clock as well, so a passage with no
+// beats in it still drifts in colour. Measured against the frame's own time
+// rather than counted in frames, so it drifts at the same rate in a render as
+// on screen; whole steps only, with the fraction carried until it adds up.
+static void drift_the_tint(PaletteState *palette, float seconds,
+                           float tintsPerSecond) {
+    if (!palette->started) {
+        palette->lastSeconds = seconds;
+        palette->started = true;
+    }
+
+    float elapsed = seconds - palette->lastSeconds;
+    palette->lastSeconds = seconds;
+    if (elapsed <= 0.0f || tintsPerSecond <= 0.0f)
+        return;
+
+    palette->drifted += tintsPerSecond * elapsed;
+    while (palette->drifted >= 1.0f) {
+        palette->step = (palette->step + 1) % PALETTE_STEPS;
+        palette->drifted -= 1.0f;
+    }
+}
+
 static void *palette_create(int width, int height) {
     (void)width, (void)height;
     return calloc(1, sizeof(PaletteState));
@@ -57,6 +84,9 @@ static void palette_render(void *state, Framebuffer *fb,
                            const FrameContext *frame) {
     PaletteState *palette = state;
     palette->step = Palette_Advance(palette->step, &frame->params.audio);
+
+    drift_the_tint(palette, frame->params.seconds,
+                   frame->params.visual.paletteDrift);
 
     int width = Framebuffer_Width(fb);
     int height = Framebuffer_Height(fb);

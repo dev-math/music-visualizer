@@ -11,8 +11,13 @@
 
 typedef struct {
     float zoom;    // > 1 pushes the trail outward, < 1 pulls it in
-    float radians; // turn about the centre of the frame
+    float radians; // turn about the pivot
     float decay;   // 0..1, how much of the old frame survives
+    // Where the zoom and the turn pivot: 0 is the middle of the frame, -1
+    // and 1 its edges. An all-zero warp therefore pivots in the middle.
+    float pivotX, pivotY;
+    // Constant pan, in fractions of the frame per frame.
+    float driftX, driftY;
 } FeedbackWarp;
 
 // Bilinear sample in pixel coordinates: the four pixels around (x, y)
@@ -27,10 +32,12 @@ Color Feedback_Sample(const Framebuffer *fb, float x, float y);
 void Feedback_Apply(Framebuffer *fb, const Framebuffer *previous,
                     FeedbackWarp warp);
 
-// How the music moves the trail: bass widens the zoom, the mids turn it, and
-// a beat kicks both for one window. Exposed so the mapping can be checked
-// directly, rather than inferred from pixels.
-FeedbackWarp Feedback_WarpFor(const AudioFeatures *audio);
+// The preset's motion with the music folded into it: bass widens the zoom,
+// the mids turn it and a beat kicks both, all scaled by the preset's
+// audioGain, so a calm preset stays calm through a loud passage. Exposed so
+// the mapping can be checked directly rather than inferred from pixels.
+FeedbackWarp Feedback_WarpFor(const VisualKnobs *knobs,
+                              const AudioFeatures *audio);
 
 // The descriptor the core runs. Keeps no state: it reads the previous frame
 // and writes this one.

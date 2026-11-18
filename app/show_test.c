@@ -71,7 +71,8 @@ static bool stage_run(Stage *stage, FakeCountdownSource *source,
     FrameSink to = {.name = "recording",
                     .Present = FakeRecordingSink_Present,
                     .state = sink};
-    return Show_Run(stage->pipeline, &stage->root, &stage->camera, &from, &to);
+    ShowScene scene = {.root = &stage->root, .camera = &stage->camera};
+    return Show_Run(stage->pipeline, &scene, &from, &to);
 }
 
 static int should_end_when_the_music_runs_out(void) {
@@ -169,13 +170,16 @@ static int should_reject_a_missing_piece(void) {
                     .Present = FakeRecordingSink_Present,
                     .state = &sink};
 
-    CHECK_ABORTS(Show_Run(NULL, &stage.root, &stage.camera, &from, &to));
-    CHECK_ABORTS(Show_Run(stage.pipeline, NULL, &stage.camera, &from, &to));
-    CHECK_ABORTS(Show_Run(stage.pipeline, &stage.root, NULL, &from, &to));
-    CHECK_ABORTS(
-        Show_Run(stage.pipeline, &stage.root, &stage.camera, NULL, &to));
-    CHECK_ABORTS(
-        Show_Run(stage.pipeline, &stage.root, &stage.camera, &from, NULL));
+    ShowScene scene = {.root = &stage.root, .camera = &stage.camera};
+    ShowScene rootless = {.camera = &stage.camera};
+    ShowScene cameraless = {.root = &stage.root};
+
+    CHECK_ABORTS(Show_Run(NULL, &scene, &from, &to));
+    CHECK_ABORTS(Show_Run(stage.pipeline, NULL, &from, &to));
+    CHECK_ABORTS(Show_Run(stage.pipeline, &rootless, &from, &to));
+    CHECK_ABORTS(Show_Run(stage.pipeline, &cameraless, &from, &to));
+    CHECK_ABORTS(Show_Run(stage.pipeline, &scene, NULL, &to));
+    CHECK_ABORTS(Show_Run(stage.pipeline, &scene, &from, NULL));
 
     Pipeline_Destroy(stage.pipeline);
     return CHECK_RESULT();
