@@ -5,6 +5,39 @@ Made for a grade project at my bachelor class about Computer Graphics
 
 <!-- Screenshots -->
 
+## Three ways to run it
+
+```sh
+visualizer [track.mp3]                  # play a track and watch it
+visualizer --mpd --library DIR          # follow whatever mpd is playing
+visualizer track.mp3 --render out.mp4   # write a video instead of a window
+```
+
+| Flag | What it does |
+|---|---|
+| *(positional)* | The track to play and measure. Without one the scene animates on its own, on a built-in idle pulse. |
+| `--model file.obj` | Puts a mesh in the scene. Optional: without it the scene is the parametric surface alone. |
+| `--mpd` | Takes the music from [mpd](https://www.musicpd.org/) instead of playing it. `MPD_HOST` and `MPD_PORT` say where (default `127.0.0.1:6600`), the same variables every other mpd client uses. |
+| `--library DIR` | The directory mpd plays from. Required with `--mpd`, because mpd reports paths relative to its own music directory and does not reveal that directory over the network. |
+| `--render out.mp4` | Renders every frame to a video with the track's audio muxed in, as fast as the machine manages, with no window and no audio device. Needs a track. |
+
+**Playing** and **rendering** both end when the music ends. **Following** does not: mpd being
+stopped, paused, unreachable or playing a stream that cannot be decoded all fall back to the
+idle animation, and the connection is retried — a visualiser that quit because the player was
+paused would be useless. `Escape` or closing the window ends it.
+
+Following reads mpd's `status` and `currentsong` four times a second and advances the
+cursor with the monotonic clock in between, then decodes the file mpd names and measures the
+window under the cursor. mpd makes the sound; this program never opens an audio device in
+that mode. A song change costs one decode (the whole track is held in memory), which is a
+visible hitch on a large file.
+
+Two runtime notes for the dev container: following mpd needs `--network=host`, since mpd
+listens on `127.0.0.1` and a container's loopback is its own, and the music library has to be
+bind-mounted at the path `--library` names. Both belong in your personal devcontainer
+config, not in this repo. Rendering needs the `ffmpeg` binary, which lives in the `dev`
+image — after pulling a change that adds it, `make dev-rebuild` once.
+
 ## How to run
 
 Host requirements: podman and [mise](https://mise.jdx.dev). Everything else (gcc, SDL3, clang-format) lives in the container.
@@ -29,7 +62,7 @@ Make targets:
 |---|---|
 | `make dev-up` / `dev-shell` / `dev-down` / `dev-rebuild` | Dev container lifecycle (host) |
 | `make` | Debug build with ASan/UBSan → `build/debug/visualizer` |
-| `make run` | Debug build and run (`MODEL=path/to.obj` picks the mesh, `MUSIC=path/to/track.m4a` the music; without `MUSIC` the scene animates on its own) |
+| `make run` | Debug build and run (`MUSIC=path/to/track.m4a` picks the music, `MODEL=path/to.obj` the mesh; `MODEL=` with nothing after it leaves the mesh out) |
 | `make run watch` | Rebuild and relaunch on `.c`/`.h` changes |
 | `make test` | Build and run every `*_test.c` (unit tests next to the code in each module folder, higher-level tests in `tests/`) |
 | `make test IMAGES=1` | Same, and the draw tests also write each case as a scaled-up image to `build/images/*.ppm` (failing cases prefixed `FAIL-`) |
@@ -76,17 +109,22 @@ it. SDL3 is reachable from exactly one translation unit.
 flowchart TB
     subgraph visualizer["Visualizer"]
         direction TB
-        main["<b>main.c</b><br/><i>[wiring]</i><br/>arguments, lifetimes, frame loop"]
+        main["<b>main.c</b><br/><i>[wiring]</i><br/>arguments, lifetimes, which source and sink"]
+        appmod["<b>app/</b><br/><i>[show · follow · render]</i><br/>the frame loop, and where frames come from and go"]
         core["<b>core/</b><br/><i>[scene · pipeline · plugin · features]</i><br/>scene tree, frame order, plugin contract, FFT"]
         effects["<b>effects/</b><br/><i>[feedback · blur · palette]</i><br/>the Milkdrop pass over the previous frame"]
         draw["<b>draw/</b><br/><i>[framebuffer · raster · ppm]</i><br/>pixels, z-buffer, lines, triangles, PPM out"]
         mesh["<b>mesh/</b><br/><i>[model]</i><br/>Wavefront OBJ, fit to the unit box"]
         mathmod["<b>math/</b><br/><i>[vector · mat4]</i><br/>Vector2, Vector3f, 4x4 transforms"]
-        platform["<b>platform/</b><br/><i>[window · clock · decoder · speaker]</i><br/>window, input, time, decoding, playback"]
+        platform["<b>platform/</b><br/><i>[window · clock · decoder · speaker · mpd · encoder]</i><br/>window, input, time, decoding, playback, mpd, video out"]
     end
     sdl["<b>SDL3</b><br/><i>[external]</i><br/>window, events, audio out only"]
-    ffmpeg["<b>ffmpeg</b><br/><i>[external]</i><br/>decoding mp3/m4a only"]
+    ffmpeg["<b>ffmpeg</b><br/><i>[external]</i><br/>decoding mp3/m4a, and encoding the video"]
+    mpd["<b>mpd</b><br/><i>[external]</i><br/>what is playing, over its own socket"]
 
+    main --> appmod
+    appmod --> core
+    appmod --> platform
     main --> core
     main --> draw
     main --> mesh
@@ -101,6 +139,7 @@ flowchart TB
     mesh --> mathmod
     platform --> sdl
     platform --> ffmpeg
+    platform --> mpd
 ```
 
 **`math/`** owns the vocabulary every other module speaks in: `Vector2` and `Vector3f` in
@@ -110,8 +149,10 @@ constructors in `math/mat4.h`. It depends on nothing, not even on the idea of a 
 **`platform/`** is the only door to the outside world. `window.c` opens the window, presents
 a frame and reports the two keys the app understands; `speaker.c` plays a track and says how
 far playback has got; `clock.c` returns monotonic seconds; `decoder.c` turns an mp3 or m4a
-into samples with ffmpeg. The two SDL files are the only ones that include an SDL header, and
-`decoder.c` is the only one that mentions ffmpeg — both libraries stop at this folder.
+into samples with ffmpeg; `mpd.c` asks mpd what is playing over a socket; `encoder.c` hands
+frames to an ffmpeg child process to be encoded as a video. The two SDL files are the only
+ones that include an SDL header, and `decoder.c` and `encoder.c` are the only ones that
+mention ffmpeg — both libraries stop at this folder.
 Platform deliberately does *not* know what a framebuffer is: a frame reaches `Window_Present`
 as a raw span of `0x00RRGGBB` pixels, which is why the whole rest of the program builds and
 runs in the test binaries with no SDL linked at all. The decoder is split from the speaker
@@ -137,9 +178,36 @@ running them over the previous frame before the scene is drawn on top. It depend
 for the contract and `draw` for the pixels; nothing depends on it except `main.c`, which is
 where the chain is chosen.
 
-**`main.c`** holds no graphics at all: it checks the arguments, creates the model, the
-framebuffer and the window, runs the fixed-timestep loop, translates window events into app
-state and destroys everything in order.
+**`app/`** is the frame loop and the three ways of driving it. There is one loop, in
+`show.c`, and what differs between the modes is only **where a frame's time and audio come
+from** and **where the finished frame goes** — so those are the two things the module names:
+
+```c
+typedef struct {   // where a frame's time and audio come from
+    const char *name;
+    bool (*Next)(void *state, FrameParams *outParams);  // false = the music ran out
+    void *state;
+} FrameSource;
+
+typedef struct {   // where the finished frame goes
+    const char *name;
+    bool (*Present)(void *state, const Framebuffer *fb,
+                    const FrameParams *params, ShowInput *outInput);
+    void *state;
+} FrameSink;
+```
+
+`Show_Run` asks the source for a frame's worth of numbers, renders it through the pipeline
+and hands it to the sink, which reports back what the viewer did (`quit`, a wireframe
+toggle). Running out of music ends the show and is *not* a failure; a sink that breaks —
+a dead pipe — is. `follow.c` is the mpd source, `render.c` is the fixed-rate source and the
+video sink, and the two that need SDL (playing a track through the speaker, and the window)
+stay in `main.c`. `FrameClock` lives here too, so every source quantises time to
+`SHOW_FPS` the same way.
+
+**`main.c`** holds no graphics at all: it reads the arguments, decides which source and sink
+the mode calls for, creates the model, the pipeline, the window or the encoder, and destroys
+everything in order.
 
 ### The scene primitive
 
@@ -250,6 +318,8 @@ why an effect can be tested on its own by handing it two framebuffers and a stru
 | platform | `platform/clock.h` | `Clock_Seconds` |
 | platform | `platform/decoder.h` | `AudioTrack`, `DECODER_SAMPLE_RATE`, `Decoder_LoadTrack`, `AudioTrack_Destroy` |
 | platform | `platform/speaker.h` | `Speaker_Open`, `Speaker_Feed`, `Speaker_PlayedSamples`, `Speaker_Close` |
+| platform | `platform/mpd.h` | `MpdState`, `MpdStatus`, `MPD_PATH_MAX`, `Mpd` (opaque), `Mpd_Connect`, `Mpd_Poll`, `Mpd_Close`, `Mpd_ParseStatus` |
+| platform | `platform/encoder.h` | `Encoder` (opaque), `Encoder_Open`, `Encoder_WriteFrame`, `Encoder_Close` |
 | draw | `draw/framebuffer.h` | `Color`, `Pixel`, `BLACK`, `Framebuffer` (opaque), `Framebuffer_Create/Destroy/Clear/PutPixel/PutPixelDepth/Width/Height/Pixels` |
 | draw | `draw/raster.h` | `Vertex`, `Draw_Line`, `Draw_TrianglePerimeter`, `Draw_FilledTriangle`, `Draw_FilledTriangleDepth` |
 | draw | `draw/ppm.h` | `PPM_Write` |
@@ -262,6 +332,9 @@ why an effect can be tested on its own by handing it two framebuffers and a stru
 | effects | `effects/blur.h` | `Blur_Apply`, `Blur_Plugin` |
 | effects | `effects/palette.h` | `PALETTE_STEPS`, `Palette_Map`, `Palette_Advance`, `Palette_Plugin` |
 | effects | `effects/registry.h` | `Effects_Default` |
+| app | `app/show.h` | `SHOW_FPS`, `FrameClock`, `FrameClock_Start/Advance`, `FrameSource`, `FrameSink`, `ShowInput`, `Show_Run` |
+| app | `app/follow.h` | `Follow` (opaque), `Follow_Create`, `Follow_Source`, `Follow_Destroy`, `Follow_ResolvePath` |
+| app | `app/render.h` | `RenderSource`, `RenderSink`, `RenderSource_Init`, `RenderSink_Init`, `Render_FramesFrom`, `Render_FramesTo` |
 
 Unit tests sit next to the code they cover (`draw/raster_test.c`, `math/mat4_test.c`, …);
 `tests/` holds the harness `check.h`, fixtures and end-to-end tests. Every test binary links
@@ -287,7 +360,7 @@ The canvas representation start at (0,0) at goes to top-left to bottom-right (x,
 
 7. **Transformations** (`math/mat4.c`): `math/mat4.h` provides 4x4 matrices -- scale, translation, rotation about each axis, and a right-handed perspective projection -- composed with `Mat4_Multiply` and applied with `Mat4_TransformPoint`, which also does the perspective divide. `core/scene.c` chains them per node: each pose becomes one matrix, multiplied into its parent's and then into the camera's view-projection. Clip coordinates are mapped to pixels, and z becomes the depth the z-buffer sorts on.
 
-8. **Window** (`platform/window.c`): the only code that talks to SDL3. `main.c` runs a fixed-timestep loop that asks `Pipeline_RenderFrame` for a frame and hands the resulting pixels to `Window_Present`, which copies them into an SDL texture shown in a resizable window, scaled with letterboxing so the image keeps its aspect ratio. `W` toggles wireframe, `Esc` quits.
+8. **Window** (`platform/window.c`): the only code that talks to SDL3. `Show_Run` asks `Pipeline_RenderFrame` for a frame and hands the pixels to the sink; the window sink gives them to `Window_Present`, which copies them into an SDL texture shown in a resizable window, scaled with letterboxing so the image keeps its aspect ratio. `W` toggles wireframe, `Esc` quits.
 
 9. **Audio in** (`platform/decoder.c`): ffmpeg decodes an mp3, m4a or wav into one float per sample, mixed to mono at 44.1 kHz, held in memory for the whole run. ffmpeg's types stop at that file; everything done with the samples afterwards is our own code.
 
@@ -311,6 +384,16 @@ and measured at 1024x768 in the release build they cost 26 ms and 15 ms — 41 m
 33 ms a 30 fps frame allows. At 512x384 the same chain costs about 10 ms, so that is the size
 the frame is rendered at, and SDL stretches it to a window twice as wide. Reduced-resolution
 feedback buffers are what Milkdrop does too. `make bench` re-measures both effects.
+
+15. **The three ways in and out** (`app/`): the loop above is the same one in every mode.
+Playing a track, the source tops up the speaker and reads the window under the playback
+cursor; following mpd, it asks mpd where it is and reads the window under *that* cursor,
+decoding whatever file mpd names; rendering, there is no clock at all — frame *n* is simply
+at *n / 30* seconds, which is why a render never drops a frame and gives the same pictures
+every time. The sink is either the window or an ffmpeg child process fed one PPM per frame,
+the same PPM writer the draw tests dump images with. Playing and rendering end when the
+music does; following keeps going, idling, because the player being paused is not a reason
+to quit.
 
 Triangles that fall outside the viewport are skipped: the rasteriser requires on-screen corners and there is no clipping stage yet.
 
