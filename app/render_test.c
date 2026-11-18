@@ -1,4 +1,5 @@
 #include "app/render.h"
+#include "draw/image.h"
 #include "tests/check.h"
 
 #include <math.h>
@@ -22,7 +23,7 @@ static bool make_track(AudioTrack *track, int sampleCount) {
 
 static int count_frames(AudioTrack *track) {
     RenderSource source;
-    RenderSource_Init(&source, track);
+    RenderSource_Init(&source, track, NULL);
     FrameSource frames = Render_FramesFrom(&source);
 
     int counted = 0;
@@ -62,7 +63,7 @@ static int should_place_each_frame_at_its_own_moment(void) {
     CHECK_AND_FAIL(make_track(&track, RATE));
 
     RenderSource source;
-    RenderSource_Init(&source, &track);
+    RenderSource_Init(&source, &track, NULL);
     FrameSource frames = Render_FramesFrom(&source);
 
     for (int frame = 0; frame < 10; frame++) {
@@ -85,7 +86,7 @@ static int should_measure_the_same_music_the_same_way_twice(void) {
     float bass[2][CHECKED];
     for (int pass = 0; pass < 2; pass++) {
         RenderSource source;
-        RenderSource_Init(&source, &track);
+        RenderSource_Init(&source, &track, NULL);
         FrameSource frames = Render_FramesFrom(&source);
         for (int frame = 0; frame < CHECKED; frame++) {
             FrameParams params = {0};
@@ -100,7 +101,41 @@ static int should_measure_the_same_music_the_same_way_twice(void) {
     return CHECK_RESULT();
 }
 
+// The cover has to reach the frame, in a render as much as in the window:
+// each of the three run modes hands it over on its own, so each one can be
+// forgotten on its own. A render that silently lost the cover would only
+// show up in the finished video.
+static int should_hand_the_cover_to_the_frame(void) {
+    AudioTrack track;
+    CHECK_AND_FAIL(make_track(&track, RATE));
+
+    Image *cover = Image_Create(4, 4);
+    CHECK_AND_FAIL(cover != NULL);
+
+    RenderSource source;
+    RenderSource_Init(&source, &track, cover);
+    FrameSource frames = Render_FramesFrom(&source);
+
+    FrameParams params = {0};
+    CHECK_AND_FAIL(frames.Next(frames.state, &params));
+    CHECK(params.cover == cover);
+
+    // And with no cover the frame simply has none, rather than something
+    // left over from whatever the struct was initialised with.
+    RenderSource bare;
+    RenderSource_Init(&bare, &track, NULL);
+    FrameSource plain = Render_FramesFrom(&bare);
+    FrameParams second = {0};
+    CHECK_AND_FAIL(plain.Next(plain.state, &second));
+    CHECK(second.cover == NULL);
+
+    Image_Destroy(cover);
+    AudioTrack_Destroy(&track);
+    return CHECK_RESULT();
+}
+
 int main(void) {
+    CHECK_RUN(should_hand_the_cover_to_the_frame);
     CHECK_RUN(should_render_a_frame_for_every_thirtieth_of_a_second);
     CHECK_RUN(should_render_nothing_from_a_track_too_short_to_measure);
     CHECK_RUN(should_place_each_frame_at_its_own_moment);

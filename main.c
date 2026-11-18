@@ -5,6 +5,7 @@
 #include "core/pipeline.h"
 #include "core/scene.h"
 #include "draw/framebuffer.h"
+#include "draw/image.h"
 #include "effects/registry.h"
 #include "mesh/model.h"
 #include "platform/clock.h"
@@ -52,10 +53,27 @@ static const float PRESET_HARD_CUT = 2.2f;
 // measured against, and how much wall time is still waiting to become frames.
 typedef struct {
     AudioTrack track;
+    Image *cover; // the track's cover art, or NULL when it has none
     FeatureTracker tracker;
     bool hasAudio;
     FrameClock clock;
 } Playback;
+
+// The cover art of a track, as an image of our own, or NULL when the file
+// carries none -- which is most files, and not a failure. The decoder works
+// in raw pixels because platform/ must not know about draw/, so the wrapping
+// happens here. app/follow.c does the same for the track mpd is playing;
+// four lines in two places beats a module for one of them.
+static Image *load_cover(const char *filepath) {
+    uint32_t *pixels = NULL;
+    int width = 0, height = 0;
+    if (!Decoder_LoadCover(filepath, &pixels, &width, &height))
+        return NULL;
+
+    Image *cover = Image_FromPixels(pixels, width, height);
+    free(pixels);
+    return cover;
+}
 
 // Measures the window of samples under the playback cursor, or stands in for
 // it with a sine when there is no track: either way the scene gets the same
@@ -76,6 +94,7 @@ static bool listen(Playback *playback, FrameParams *params) {
         &playback->tracker, playback->track.samples,
         playback->track.sampleCount, played, playback->track.sampleRate);
     FrameParams_SetMusic(params, &playback->tracker);
+    params->cover = playback->cover;
     return true;
 }
 
@@ -258,6 +277,7 @@ static bool open_playback(const Options *options, Playback *playback) {
         return true;
     if (!Decoder_LoadTrack(options->track, &playback->track))
         return false;
+    playback->cover = load_cover(options->track);
     if (options->videoPath == NULL)
         playback->hasAudio = Speaker_Open(playback->track.sampleRate);
     return true;
@@ -309,7 +329,8 @@ static bool run_show(Pipeline *pipeline, const Options *options,
 // Everything a render needs beyond the shared pieces: the frames come off
 // the track at a fixed rate and go into ffmpeg.
 static bool render_to_video(const Options *options, Pipeline *pipeline,
-                            const AudioTrack *track, const Model *model) {
+                            const Playback *playback, const Model *model) {
+    const AudioTrack *track = &playback->track;
     Encoder *encoder =
         Encoder_Open(options->videoPath, options->track, SHOW_FPS);
     if (encoder == NULL)
@@ -317,7 +338,7 @@ static bool render_to_video(const Options *options, Pipeline *pipeline,
 
     RenderSource source;
     RenderSink sink;
-    RenderSource_Init(&source, track);
+    RenderSource_Init(&source, track, playback->cover);
     RenderSink_Init(&sink, encoder, track);
 
     bool shown = run_show(pipeline, options, Render_FramesFrom(&source),
@@ -353,7 +374,7 @@ int main(int argc, char **argv) {
         ok = follow != NULL;
     }
     if (ok && options.videoPath != NULL)
-        ok = render_to_video(&options, pipeline, &playback.track, mesh);
+        ok = render_to_video(&options, pipeline, &playback, mesh);
     else if (ok) {
         FrameSink window = {
             .name = "window", .Present = window_present, .state = NULL};
@@ -366,6 +387,7 @@ int main(int argc, char **argv) {
     Window_Close();
     Follow_Destroy(follow);
     Pipeline_Destroy(pipeline);
+    Image_Destroy(playback.cover);
     AudioTrack_Destroy(&playback.track);
     Model_Destroy(&model);
     return ok ? 0 : -1;

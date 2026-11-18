@@ -3,6 +3,7 @@
 
 #include "app/show.h"
 #include "core/features.h"
+#include "draw/image.h"
 #include "platform/decoder.h"
 #include "platform/encoder.h"
 
@@ -16,11 +17,13 @@
 // same pictures every time it is run.
 typedef struct {
     const AudioTrack *track; // borrowed, and it must outlive this
+    const Image *cover;      // borrowed too, and NULL when there is none
     FeatureTracker tracker;
     int frame;
 } RenderSource;
 
-void RenderSource_Init(RenderSource *source, const AudioTrack *track);
+void RenderSource_Init(RenderSource *source, const AudioTrack *track,
+                       const Image *cover);
 
 // Frames from the track. It reports the end of the music once the analysis
 // window would run past the last sample.

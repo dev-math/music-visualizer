@@ -2,6 +2,7 @@
 
 #include "core/features.h"
 #include "core/scene.h"
+#include "draw/image.h"
 #include "platform/clock.h"
 #include "platform/decoder.h"
 #include "platform/mpd.h"
@@ -31,6 +32,7 @@ struct Follow {
 
     char loaded[MPD_PATH_MAX]; // the song we have already dealt with
     AudioTrack track;          // empty when it could not be decoded
+    Image *cover;              // its cover art, or NULL when it has none
     FeatureTracker tracker;
 
     FrameClock clock;
@@ -57,12 +59,32 @@ bool Follow_ResolvePath(const char *library, const char *file, char *out,
 // name and not its samples. The name is recorded even when decoding fails --
 // a radio stream is not going to start working, and retrying it four times a
 // second would be worse than idling.
+// The cover art of a track, as an image of our own, or NULL when the file
+// carries none. The decoder deals in raw pixels because platform/ must not
+// know about draw/, so the wrapping happens here -- the same four lines as
+// in main.c, which is cheaper than a module holding one function.
+static Image *load_cover(const char *filepath) {
+    uint32_t *pixels = NULL;
+    int width = 0, height = 0;
+    if (!Decoder_LoadCover(filepath, &pixels, &width, &height))
+        return NULL;
+
+    Image *cover = Image_FromPixels(pixels, width, height);
+    free(pixels);
+    return cover;
+}
+
 static void load_current_song(Follow *follow) {
     if (strcmp(follow->status.file, follow->loaded) == 0)
         return;
 
     AudioTrack_Destroy(&follow->track);
     follow->track = (AudioTrack){0};
+    // The cover goes with the track it came from. Freeing it here, before
+    // the next one is decoded, is what stops the song that just ended
+    // leaving its picture on screen over the song that just started.
+    Image_Destroy(follow->cover);
+    follow->cover = NULL;
     FeatureTracker_Init(&follow->tracker);
     snprintf(follow->loaded, sizeof follow->loaded, "%s", follow->status.file);
     if (follow->status.file[0] == '\0')
@@ -72,8 +94,10 @@ static void load_current_song(Follow *follow) {
     if (!Follow_ResolvePath(follow->library, follow->status.file, path,
                             sizeof path))
         return;
-    if (Decoder_LoadTrack(path, &follow->track))
+    if (Decoder_LoadTrack(path, &follow->track)) {
+        follow->cover = load_cover(path);
         fprintf(stderr, "following %s\n", follow->status.file);
+    }
 }
 
 static void forget_connection(Follow *follow) {
@@ -124,6 +148,7 @@ static void measure(Follow *follow, double now, FrameParams *outParams) {
         &follow->tracker, follow->track.samples, follow->track.sampleCount,
         (int)at, follow->track.sampleRate);
     FrameParams_SetMusic(outParams, &follow->tracker);
+    outParams->cover = follow->cover;
 }
 
 static bool follow_next(void *state, FrameParams *outParams) {
@@ -166,6 +191,7 @@ void Follow_Destroy(Follow *follow) {
     if (follow == NULL)
         return;
     Mpd_Close(follow->mpd);
+    Image_Destroy(follow->cover);
     AudioTrack_Destroy(&follow->track);
     free(follow);
 }
