@@ -13,7 +13,7 @@
 #include "platform/mpd.h"
 #include "platform/speaker.h"
 #include "platform/window.h"
-#include <math.h>
+#include "scenes/registry.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -33,102 +33,9 @@ static const int FRAME_WIDTH = 512;
 static const int FRAME_HEIGHT = 384;
 static const int WINDOW_SCALE = 2;
 
-// The demo scene, as data. Every number the music touches is in one of these
-// tables, so retuning the look means editing them and nothing else.
-
-// The mesh swells with the bass and hops on a beat.
-static const SceneBinding MESH_BINDINGS[] = {
-    {SCENE_SOURCE_BASS, SCENE_TARGET_SCALE_XYZ, 0.5f, 0.9f},
-    {SCENE_SOURCE_BEAT, SCENE_TARGET_POSITION_Y, 0.25f, 0.0f},
-    {SCENE_SOURCE_SECONDS, SCENE_TARGET_ROTATION_Y, 0.6f, 0.0f},
-};
-
-// The ring around it turns the other way, pushed along by the mids.
-static const SceneBinding RING_BINDINGS[] = {
-    {SCENE_SOURCE_SECONDS, SCENE_TARGET_ROTATION_Y, -0.35f, 0.0f},
-    {SCENE_SOURCE_TREBLE, SCENE_TARGET_ROTATION_Z, 0.4f, 0.0f},
-};
-
-// The whole scene leans with the mids, which moves mesh and ring together:
-// that is the point of hanging them off one parent.
-static const SceneBinding ROOT_BINDINGS[] = {
-    {SCENE_SOURCE_MID, SCENE_TARGET_ROTATION_Z, 0.25f, 0.0f},
-};
-
-// Bass pulls the camera back, so a loud passage opens the frame up, and a
-// beat widens the lens for one window.
-static const SceneCameraBinding CAMERA_BINDINGS[] = {
-    {SCENE_SOURCE_BASS, SCENE_CAMERA_DISTANCE, 1.5f, 5.5f},
-    {SCENE_SOURCE_BEAT, SCENE_CAMERA_FIELD_OF_VIEW, 0.15f, 1.0f},
-};
-
-static const SceneCamera CAMERA = {.distance = 5.5f,
-                                   .tilt = 0.35f,
-                                   .fieldOfView = 1.0f,
-                                   .bindings = CAMERA_BINDINGS,
-                                   .bindingCount = 2};
-
-// What the demo scene asks the effect chain for. These were constants inside
-// the effects until presets needed to differ: the numbers are the same ones,
-// read back as a preset's worth of motion.
-static const VisualKnobs DEMO_VISUAL = {
-    .zoomRate = 0.015f, // a slow drift outward
-    .fade = 0.06f,      // a medium trail
-    .blurPasses = 1,
-    .audioGain = 1.0f,
-};
-
-// A cylinder of standing waves: the bass deepens the ripple and time moves it
-// around, so the geometry itself breathes rather than just being scaled.
-static Vector3f ripple(float u, float v, const FrameParams *params) {
-    float angle = u * 6.2831853f;
-    float wave = sinf(v * 9.4247780f + params->seconds * 2.0f);
-    float radius = 1.6f + wave * (0.08f + 0.45f * params->audio.bass);
-    return (Vector3f){radius * cosf(angle), (v - 0.5f) * 2.0f,
-                      radius * sinf(angle)};
-}
-
-static SceneNode sceneChildren[2];
-static SceneNode sceneRoot;
-
-static SceneNode ring_node(void) {
-    return (SceneNode){.name = "ring",
-                       .kind = SCENE_NODE_SURFACE,
-                       .rest = SCENE_POSE_REST,
-                       .bindings = RING_BINDINGS,
-                       .bindingCount = 2,
-                       .surface = ripple,
-                       .surfaceColumns = 64,
-                       .surfaceRows = 12,
-                       .color = 0x0B486B};
-}
-
-static SceneNode mesh_node(const Model *model) {
-    return (SceneNode){.name = "mesh",
-                       .kind = SCENE_NODE_MODEL,
-                       .rest = SCENE_POSE_REST,
-                       .bindings = MESH_BINDINGS,
-                       .bindingCount = 3,
-                       .model = model};
-}
-
-// The mesh is optional and arrives at runtime, so the tree is wired up once
-// at startup: without one the ring is the whole show.
-static const SceneNode *build_scene(const Model *model) {
-    int count = 0;
-    sceneChildren[count++] = ring_node();
-    if (model != NULL)
-        sceneChildren[count++] = mesh_node(model);
-
-    sceneRoot = (SceneNode){.name = "root",
-                            .kind = SCENE_NODE_GROUP,
-                            .rest = SCENE_POSE_REST,
-                            .bindings = ROOT_BINDINGS,
-                            .bindingCount = 1,
-                            .children = sceneChildren,
-                            .childCount = count};
-    return &sceneRoot;
-}
+// How long one preset stays before the show moves on, after which the change
+// waits for the next beat. Milkdrop's own default is in this range.
+static const float PRESET_HOLD_SECONDS = 25.0f;
 
 // Everything the frame loop reads to answer "what is the music doing now":
 // the track (empty when none was given), the beat history the features are
@@ -197,6 +104,8 @@ typedef struct {
     bool followMpd;        // take the music from mpd instead of playing it
     const char *library;   // the directory mpd's paths are relative to
     const char *videoPath; // write an mp4 instead of opening a window
+    unsigned seed;         // fixes which presets come up, and in what order
+    bool seedGiven;
 } Options;
 
 static void print_usage(const char *program) {
@@ -206,7 +115,8 @@ static void print_usage(const char *program) {
             "            %s track.mp3 --render out.mp4 [--model file.obj]\n"
             "  --mpd    follows mpd's playback (MPD_HOST, MPD_PORT; default "
             "127.0.0.1:6600)\n"
-            "  --render writes a video instead of opening a window\n",
+            "  --render writes a video instead of opening a window\n"
+            "  --seed N fixes the order the presets come up in\n",
             program, program, program);
 }
 
@@ -258,6 +168,19 @@ static bool parse_options(int argc, char **argv, Options *outOptions) {
         } else if (strcmp(argument, "--render") == 0) {
             if (!take_path(argc, argv, &i, &outOptions->videoPath))
                 return false;
+        } else if (strcmp(argument, "--seed") == 0) {
+            const char *text = NULL;
+            if (!take_path(argc, argv, &i, &text))
+                return false;
+            char *end = NULL;
+            long parsed = strtol(text, &end, 10);
+            if (*end != '\0' || parsed < 0) {
+                fprintf(stderr, "ERROR: --seed is not a number: \"%s\"\n",
+                        text);
+                return false;
+            }
+            outOptions->seed = (unsigned)parsed;
+            outOptions->seedGiven = true;
         } else if (strcmp(argument, "--mpd") == 0) {
             outOptions->followMpd = true;
         } else if (argument[0] == '-') {
@@ -350,16 +273,25 @@ static bool open_output(const Options *options, Pipeline **outPipeline) {
            Window_Open("cg-project", FRAME_WIDTH, FRAME_HEIGHT, WINDOW_SCALE);
 }
 
-static ScenePreset demoPreset;
+// Which presets the show picks from: the mesh one on its own when a model
+// was asked for, so --model shows that file rather than leaving it to
+// chance, and otherwise everything scenes/ has to offer.
+static ShowPresets choose_presets(const Options *options, const Model *model) {
+    int count = 1;
+    const ScenePreset *presets =
+        model != NULL ? Scenes_Mesh(model) : Scenes_All(&count);
+    unsigned seed = options->seedGiven ? options->seed
+                                       : (unsigned)(Clock_Seconds() * 1000.0);
 
-static bool run_show(Pipeline *pipeline, FrameSource source, FrameSink sink,
-                     const Model *model) {
-    demoPreset = (ScenePreset){.name = "demo",
-                               .category = "Geometric",
-                               .look = {.root = build_scene(model),
-                                        .camera = &CAMERA,
-                                        .visual = DEMO_VISUAL}};
-    ShowPresets presets = {.presets = &demoPreset, .count = 1};
+    return (ShowPresets){.presets = presets,
+                         .count = count,
+                         .holdSeconds = PRESET_HOLD_SECONDS,
+                         .seed = seed};
+}
+
+static bool run_show(Pipeline *pipeline, const Options *options,
+                     FrameSource source, FrameSink sink, const Model *model) {
+    ShowPresets presets = choose_presets(options, model);
     return Show_Run(pipeline, &presets, &source, &sink);
 }
 
@@ -377,7 +309,7 @@ static bool render_to_video(const Options *options, Pipeline *pipeline,
     RenderSource_Init(&source, track);
     RenderSink_Init(&sink, encoder, track);
 
-    bool shown = run_show(pipeline, Render_FramesFrom(&source),
+    bool shown = run_show(pipeline, options, Render_FramesFrom(&source),
                           Render_FramesTo(&sink), model);
     bool finished = Encoder_Close(encoder);
     fprintf(stderr, "\n");
@@ -416,7 +348,7 @@ int main(int argc, char **argv) {
             .name = "window", .Present = window_present, .state = NULL};
         FrameSource source = options.followMpd ? Follow_Source(follow)
                                                : playback_source(&playback);
-        ok = run_show(pipeline, source, window, mesh);
+        ok = run_show(pipeline, &options, source, window, mesh);
     }
 
     Speaker_Close();

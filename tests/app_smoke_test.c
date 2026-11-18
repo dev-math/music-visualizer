@@ -228,6 +228,9 @@ int main(void) {
         {.name = "--render with no track to render",
          .first = "--render",
          .second = "out.mp4"},
+        {.name = "a seed that is not a number",
+         .first = "--seed",
+         .second = "soon"},
     };
     CHECK_EACH_CASE(refused, should_refuse_the_arguments);
     CHECK_RUN(should_render_a_track_to_a_video);
