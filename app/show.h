@@ -16,6 +16,25 @@
 // sink are function pointers plus a state pointer the loop never looks into,
 // which is also what lets the loop be tested against fakes.
 
+// Frames a second. Scene time is quantised to this, so a scene driven by
+// time looks the same on a machine that renders faster or slower.
+enum { SHOW_FPS = 30 };
+
+// Scene time, advanced in whole frames however much wall time has actually
+// passed. Every source needs this and they all need it to mean the same
+// thing, so it lives here rather than in each of them. The current time is
+// passed in rather than read, which keeps this arithmetic and nothing else.
+typedef struct {
+    double previous; // the last reading handed in
+    double lag;      // wall time not yet turned into frames, in milliseconds
+    float seconds;   // scene time so far
+} FrameClock;
+
+void FrameClock_Start(FrameClock *clock, double now);
+
+// Scene time after folding in however long it has been since the last call.
+float FrameClock_Advance(FrameClock *clock, double now);
+
 // Where a frame's time and audio come from. Returns false when the music has
 // run out, and a show is as long as its music: that is what ends a run.
 typedef struct {

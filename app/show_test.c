@@ -181,7 +181,50 @@ static int should_reject_a_missing_piece(void) {
     return CHECK_RESULT();
 }
 
+// Wall time arrives in whatever lumps the machine manages; scene time has to
+// come out in whole frames, with the remainder kept for next time.
+typedef struct {
+    const char *name;
+    double elapsed; // seconds handed to one Advance call
+    float expected; // scene seconds after it
+} ClockCase;
+
+// Scene time is a sum of frame-sized steps, so it is compared with a
+// tolerance: adding 1/30 fifteen times is not bit-for-bit 15/30.
+static bool near(float a, float b) { return fabsf(a - b) < 1e-5f; }
+
+static int should_advance_in_whole_frames(const ClockCase *c) {
+    FrameClock clock;
+    FrameClock_Start(&clock, 1000.0);
+    CHECK(near(FrameClock_Advance(&clock, 1000.0 + c->elapsed), c->expected));
+    return CHECK_RESULT();
+}
+
+// Three half-frames are one whole frame and a half left over: a loop running
+// at twice the frame rate must not stand still.
+static int should_keep_the_remainder(void) {
+    FrameClock clock;
+    FrameClock_Start(&clock, 0.0);
+
+    double half = 1.0 / (2 * SHOW_FPS);
+    CHECK(FrameClock_Advance(&clock, half) == 0.0f);
+    CHECK(near(FrameClock_Advance(&clock, 2 * half), 1.0f / SHOW_FPS));
+    CHECK(near(FrameClock_Advance(&clock, 3 * half), 1.0f / SHOW_FPS));
+    CHECK(near(FrameClock_Advance(&clock, 4 * half), 2.0f / SHOW_FPS));
+    return CHECK_RESULT();
+}
+
 int main(void) {
+    static const ClockCase clocks[] = {
+        {.name = "no time at all", .elapsed = 0.0, .expected = 0.0f},
+        {.name = "not yet a frame", .elapsed = 0.01, .expected = 0.0f},
+        {.name = "one frame", .elapsed = 1.0 / 30, .expected = 1.0f / 30},
+        {.name = "half a second", .elapsed = 0.5, .expected = 15.0f / 30},
+        {.name = "a long stall", .elapsed = 2.0, .expected = 60.0f / 30},
+    };
+    CHECK_EACH_CASE(clocks, should_advance_in_whole_frames);
+    CHECK_RUN(should_keep_the_remainder);
+
     CHECK_RUN(should_end_when_the_music_runs_out);
     CHECK_RUN(should_present_nothing_when_the_source_is_empty);
     CHECK_RUN(should_stop_when_the_viewer_quits);

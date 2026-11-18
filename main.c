@@ -27,8 +27,6 @@
 static const int FRAME_WIDTH = 512;
 static const int FRAME_HEIGHT = 384;
 static const int WINDOW_SCALE = 2;
-static const int FPS = 30;
-static const double MS_PER_UPDATE = 1000.0 / FPS;
 
 // The demo scene, as data. Every number the music touches is in one of these
 // tables, so retuning the look means editing them and nothing else.
@@ -124,9 +122,7 @@ typedef struct {
     AudioTrack track;
     FeatureTracker tracker;
     bool hasAudio;
-    double previous; // last clock reading, in seconds
-    double lag;      // wall time not yet turned into frames, in milliseconds
-    float seconds;
+    FrameClock clock;
 } Playback;
 
 // Measures the window of samples under the playback cursor, or stands in for
@@ -150,21 +146,9 @@ static bool listen(Playback *playback, FrameParams *params) {
     return true;
 }
 
-// Scene time advances in whole frames of MS_PER_UPDATE, however long the
-// wall clock says has passed, so the animation runs at the same speed on a
-// machine that renders faster or slower than 30 fps.
 static bool playback_next(void *state, FrameParams *outParams) {
     Playback *playback = state;
-
-    double current = Clock_Seconds();
-    playback->lag += (current - playback->previous) * 1000.0;
-    playback->previous = current;
-    while (playback->lag >= MS_PER_UPDATE) {
-        playback->seconds += (float)(MS_PER_UPDATE / 1000.0);
-        playback->lag -= MS_PER_UPDATE;
-    }
-
-    outParams->seconds = playback->seconds;
+    outParams->seconds = FrameClock_Advance(&playback->clock, Clock_Seconds());
     return listen(playback, outParams);
 }
 
@@ -254,7 +238,7 @@ static bool run_show(Pipeline *pipeline, Playback *playback,
     FrameSink sink = {
         .name = "window", .Present = window_present, .state = NULL};
 
-    playback->previous = Clock_Seconds();
+    FrameClock_Start(&playback->clock, Clock_Seconds());
     return Show_Run(pipeline, build_scene(model), &CAMERA, &source, &sink);
 }
 
