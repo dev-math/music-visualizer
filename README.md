@@ -19,7 +19,7 @@ visualizer track.mp3 --render out.mp4   # write a video instead of a window
 | `--model file.obj` | Shows that mesh instead of picking presets: the one case where you say what you want to look at. |
 | `--seed N` | Fixes which presets come up and in what order, so a run (or a render) can be repeated exactly. |
 | `--mpd` | Takes the music from [mpd](https://www.musicpd.org/) instead of playing it. `MPD_HOST` and `MPD_PORT` say where (default `127.0.0.1:6600`), the same variables every other mpd client uses. |
-| `--library DIR` | The directory mpd plays from. Required with `--mpd`, because mpd reports paths relative to its own music directory and does not reveal that directory over the network. |
+| `--library DIR` | The directory mpd plays from. Required with `--mpd`, because mpd reports paths relative to its own music directory and does not reveal that directory over the network. The *audio* is read from there; the cover art is not, so a cover still appears when the library is out of reach. |
 | `--render out.mp4` | Renders every frame to a video with the track's audio muxed in, as fast as the machine manages, with no window and no audio device. Needs a track. |
 
 Without `--model` it behaves like Milkdrop: a **preset** is picked at random, held for
@@ -37,10 +37,15 @@ window under the cursor. mpd makes the sound; this program never opens an audio 
 that mode. A song change costs one decode (the whole track is held in memory), which is a
 visible hitch on a large file.
 
+The cover art does not come from the file. mpd reads the picture out of the song itself and
+hands over its bytes on request, so a song change also asks mpd for the cover: the picture
+works for music whose files this program cannot reach at all, and a track that fails to decode
+still shows the right cover over the idle animation.
+
 Two runtime notes for the dev container: following mpd needs `--network=host`, since mpd
 listens on `127.0.0.1` and a container's loopback is its own, and the music library has to be
-bind-mounted at the path `--library` names. Both belong in your personal devcontainer
-config, not in this repo. Rendering needs the `ffmpeg` binary, which lives in the `dev`
+bind-mounted at the path `--library` names if the audio is to be analysed — the cover art needs
+no such mount. Both belong in your personal devcontainer config, not in this repo. Rendering needs the `ffmpeg` binary, which lives in the `dev`
 image — after pulling a change that adds it, `make dev-rebuild` once.
 
 ## How to run
@@ -157,7 +162,8 @@ constructors in `math/mat4.h`. It depends on nothing, not even on the idea of a 
 **`platform/`** is the only door to the outside world. `window.c` opens the window, presents
 a frame and reports the two keys the app understands; `speaker.c` plays a track and says how
 far playback has got; `clock.c` returns monotonic seconds; `decoder.c` turns an mp3 or m4a
-into samples with ffmpeg; `mpd.c` asks mpd what is playing over a socket; `encoder.c` hands
+into samples with ffmpeg; `mpd.c` asks mpd what is playing over a socket and `mpd_picture.c`
+asks it for the cover art, which is the one reply that is bytes rather than text; `encoder.c` hands
 frames to an ffmpeg child process to be encoded as a video. The two SDL files are the only
 ones that include an SDL header, and `decoder.c` and `encoder.c` are the only ones that
 mention ffmpeg — both libraries stop at this folder.
@@ -388,9 +394,9 @@ why an effect can be tested on its own by handing it two framebuffers and a stru
 | math | `math/mat4.h` | `Mat4`, `Mat4_Identity/Scale/Translation/RotationX/Y/Z/Perspective`, `Mat4_Multiply`, `Mat4_TransformPoint` |
 | platform | `platform/window.h` | `Window_Open`, `Window_Present`, `Window_PollEvent`, `Window_Close`, `WindowEvent` |
 | platform | `platform/clock.h` | `Clock_Seconds` |
-| platform | `platform/decoder.h` | `AudioTrack`, `DECODER_SAMPLE_RATE`, `Decoder_LoadTrack`, `AudioTrack_Destroy` |
+| platform | `platform/decoder.h` | `AudioTrack`, `DECODER_SAMPLE_RATE`, `Decoder_LoadTrack`, `Decoder_LoadCover`, `Decoder_DecodeCover`, `AudioTrack_Destroy` |
 | platform | `platform/speaker.h` | `Speaker_Open`, `Speaker_Feed`, `Speaker_PlayedSamples`, `Speaker_Close` |
-| platform | `platform/mpd.h` | `MpdState`, `MpdStatus`, `MPD_PATH_MAX`, `Mpd` (opaque), `Mpd_Connect`, `Mpd_Poll`, `Mpd_Close`, `Mpd_ParseStatus` |
+| platform | `platform/mpd.h` | `MpdState`, `MpdStatus`, `MpdPicture`, `MpdPictureHeader`, `MPD_PATH_MAX`, `MPD_PICTURE_MAX`, `Mpd` (opaque), `Mpd_Connect`, `Mpd_Poll`, `Mpd_Close`, `Mpd_ParseStatus`, `Mpd_ReadPicture`, `Mpd_ParsePictureHeader` |
 | platform | `platform/encoder.h` | `Encoder` (opaque), `Encoder_Open`, `Encoder_WriteFrame`, `Encoder_Close` |
 | draw | `draw/framebuffer.h` | `Color`, `Pixel`, `BLACK`, `Framebuffer` (opaque), `Framebuffer_Create/Destroy/Clear/PutPixel/PutPixelDepth/Width/Height/Pixels` |
 | draw | `draw/raster.h` | `Vertex`, `Draw_Line`, `Draw_TrianglePerimeter`, `Draw_FilledTriangle`, `Draw_FilledTriangleDepth` |
@@ -446,10 +452,13 @@ The canvas representation start at (0,0) at goes to top-left to bottom-right (x,
 9. **Audio in** (`platform/decoder.c`): ffmpeg decodes an mp3, m4a or wav into one float per sample, mixed to mono at 44.1 kHz, held in memory for the whole run. ffmpeg's types stop at that file; everything done with the samples afterwards is our own code.
 `Decoder_LoadCover` pulls the track's cover art out of the same file — ffmpeg leaves it waiting
 as an attached picture, so it needs no decode loop — and the conversion from its JPEG colour
-(brightness plus two colour-difference channels, stored at half resolution) into our packed RGB
-is ours as well, which is why no scaling library is linked. A file with no cover is the ordinary
-case and not an error. The decoder hands back plain pixels rather than an image, because
-`platform/` must not depend on `draw/`.
+(brightness plus two colour-difference channels, kept either at full resolution or at half in
+each direction) into our packed RGB is ours as well, which is why no scaling library is linked.
+A file with no cover is the ordinary case and not an error. `Decoder_DecodeCover` does the same
+for a cover that arrived as loose bytes instead of a file, which is how mpd hands one over;
+with no container to say what the bytes are, the JPEG marker and the PNG signature do, and
+anything else is refused rather than guessed at. The decoder hands back plain pixels rather
+than an image, because `platform/` must not depend on `draw/`.
 
 10. **Playback and the cursor** (`platform/speaker.c`): SDL plays the track, topped up about a quarter second ahead each frame. What has been handed over minus what is still queued is the sample being heard right now, so analysis and sound stay in step without an audio thread.
 
