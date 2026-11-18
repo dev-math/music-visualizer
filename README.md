@@ -424,30 +424,68 @@ The canvas representation start at (0,0) at goes to top-left to bottom-right (x,
 
 3. **Line drawing** (`draw/raster.c`): `Draw_Line` draws a straight line between two pixels with Bresenham's algorithm, stepping one pixel at a time along the longer axis using only integers. `Draw_TrianglePerimeter` outlines a triangle with three of them.
 
-4. **Triangle filling** (`draw/raster.c`): `Draw_FilledTriangle` fills a triangle by scanlines. `Draw_FilledTriangleDepth` fills it with the z-buffer on: it walks the triangle's bounding box, keeps the pixels whose barycentric coordinates are all positive, and interpolates each pixel's depth from the three corners.
+4. **Triangle filling** (`draw/raster.c`): `Draw_FilledTriangle` fills a triangle by scanlines. `Draw_FilledTriangleDepth` fills it with the z-buffer on: it walks the triangle's bounding box, keeps the pixels whose barycentric coordinates are all positive, and interpolates each pixel's depth *and its brightness* from the three corners. Clamping that bounding box to the frame is all the clipping a bounding-box rasteriser needs, so a triangle may hang off any edge and only its visible part is drawn — no new corners, nothing to interpolate along a cut.
 
 5. **Z-buffer** (`draw/framebuffer.c`): the framebuffer stores a depth next to every pixel. `Framebuffer_PutPixelDepth` writes a pixel only when it is nearer than whatever is already there, so faces can be drawn in any order and the nearest one survives. `Framebuffer_Clear` resets colours and depths once per frame.
 
-6. **Meshes** (`mesh/model.c`): `Model_ParseWavefrontObj` reads the vertices and faces of a Wavefront OBJ file, splitting faces with more than three corners into a fan of triangles. `Model_FitToUnitBox` then centres the mesh and scales it uniformly into `[-1, 1]^3`, so models in any unit can be fed to the same camera.
+6. **Meshes** (`mesh/model.c`): `Model_ParseWavefrontObj` reads the vertices and faces of a Wavefront OBJ file, splitting faces with more than three corners into a fan of triangles. `Model_FitToUnitBox` then centres the mesh and scales it uniformly into `[-1, 1]^3`, so models in any unit can be fed to the same camera. It also works out one normal per vertex by adding up the normals of the faces meeting there: the file's own are ignored, since most OBJs have none. Those facet normals are deliberately left unnormalised before being added, so each face counts for as much surface as it actually has.
 
 7. **Transformations** (`math/mat4.c`): `math/mat4.h` provides 4x4 matrices -- scale, translation, rotation about each axis, and a right-handed perspective projection -- composed with `Mat4_Multiply` and applied with `Mat4_TransformPoint`, which also does the perspective divide. `core/scene.c` chains them per node: each pose becomes one matrix, multiplied into its parent's and then into the camera's view-projection. Clip coordinates are mapped to pixels, and z becomes the depth the z-buffer sorts on.
+
+   Two matrices travel down that tree rather than one, because **lighting** needs the model's
+   place in the world on its own: `Scene_ShadeFor` takes a vertex normal into world space as a
+   *direction* (no translation, or moving a model would relight it), and the brightness is an
+   ambient floor plus Lambert's cosine law — how squarely the surface faces the light, which is
+   the dot product of two unit vectors. Those brightnesses go to the rasteriser per corner and
+   are interpolated across the face, which is Gouraud shading: a curved mesh shades smoothly
+   instead of showing one flat tone per facet. Once the projection has been multiplied in, the
+   world transform cannot be recovered, which is why it is carried separately.
 
 8. **Window** (`platform/window.c`): the only code that talks to SDL3. `Show_Run` asks `Pipeline_RenderFrame` for a frame and hands the pixels to the sink; the window sink gives them to `Window_Present`, which copies them into an SDL texture shown in a resizable window, scaled with letterboxing so the image keeps its aspect ratio. `W` toggles wireframe, `Esc` quits.
 
 9. **Audio in** (`platform/decoder.c`): ffmpeg decodes an mp3, m4a or wav into one float per sample, mixed to mono at 44.1 kHz, held in memory for the whole run. ffmpeg's types stop at that file; everything done with the samples afterwards is our own code.
+`Decoder_LoadCover` pulls the track's cover art out of the same file — ffmpeg leaves it waiting
+as an attached picture, so it needs no decode loop — and the conversion from its JPEG colour
+(brightness plus two colour-difference channels, stored at half resolution) into our packed RGB
+is ours as well, which is why no scaling library is linked. A file with no cover is the ordinary
+case and not an error. The decoder hands back plain pixels rather than an image, because
+`platform/` must not depend on `draw/`.
 
 10. **Playback and the cursor** (`platform/speaker.c`): SDL plays the track, topped up about a quarter second ahead each frame. What has been handed over minus what is still queued is the sample being heard right now, so analysis and sound stay in step without an audio thread.
 
-11. **Listening** (`core/features.c`): each frame takes the 1024 samples around the playback cursor (~23 ms), fades their ends with a Hann window and runs a radix-2 FFT. Bin *k* covers *k × 44100 / 1024* Hz, so the magnitudes are summed into bass (20-250 Hz), mid (250-4000) and treble (4000-16000), squared into energies and squeezed into 0..1. A window whose bass energy stands 1.5× above the last second of windows is a beat, and only the first such window counts, so a loud passage fires once instead of every frame.
+11. **Listening** (`core/features.c`): every window of 1024 samples between the last frame and
+the playback cursor is measured — not one per frame, which at 30 fps would step over a third of
+the track and miss any kick that landed in the gap. Each window's ends are faded with a Hann
+window and run through a radix-2 FFT; bin *k* covers *k × 44100 / 1024* Hz, so the magnitudes
+are summed into bass (20-250 Hz), mid (250-4000) and treble (4000-16000) and squared into
+energies.
 
-12. **Reacting** (`core/scene.c`): the features go into `FrameParams`, and every node's binding table reads from it -- bass swells the mesh and pulls the camera back, a beat lifts the mesh and widens the lens, the mids lean the whole scene, the treble walks the model's palette and turns the ring. With no track given, `Features_Idle` supplies a slow sine instead, so the app still animates.
+What a band reports is **how loud it is against its own recent average**, not how much energy
+it holds. Energy has no meaningful scale, so an absolute measure sits pinned near the top of
+its range on a loud master and never moves; measured against its own history a band reads about
+0.5 through steady music of any loudness, drops when it falls away and climbs towards 1 on a
+hit. Milkdrop and projectM publish their bands the same way. A band carrying essentially
+nothing is reported as silent rather than "normal for itself", which is what stops a pure bass
+tone driving the treble.
+
+A window whose bass energy stands 1.5× above the last second is a beat, and only the first such
+window counts, so a loud passage fires once instead of every frame. Because one frame is far too
+short to see, the beat also drives an envelope that starts at 1 and halves every 120 ms: `beat`
+is for decisions taken once, `beatPulse` for anything that moves. Every decay here is a
+half-life in seconds rather than a factor per call, so analysing more windows per second does
+not quietly retune the whole visualizer.
+
+12. **Reacting** (`core/scene.c`): the features go into `FrameParams`, and every node's binding table reads from it -- bass swells the mesh and pulls the camera back, the beat envelope lifts the mesh and widens the lens, the mids lean the whole scene, the treble turns the ring. With no track given, `Features_Idle` supplies a slow sine instead, so the app still animates.
 
 13. **The Milkdrop pass** (`effects/`): before anything is drawn, the frame is built out of
 the one before it. `feedback.c` works out, for each pixel, where it came from in the previous
 frame — zoomed about the centre and turned a little — and samples that point bilinearly, then
 dims it; bass widens the zoom, the mids turn it and a beat kicks both, so the trail breathes
-with the music. `blur.c` softens the result with two three-tap passes, which is what turns a
-stack of sharp copies into a glow. `palette.c` re-tints the whole frame, stepping to the next
+with the music. `sprite.c` then lays the track's cover art into that frame — Milkdrop's custom
+sprite, turned, scaled and faded by the preset's knobs and the music, blended or added. It
+composites *inside* the loop on purpose, so the warp picks it up next frame and the cover zooms
+and trails with everything else rather than sitting on top like a label. `blur.c` softens the
+result with two three-tap passes, which is what turns a stack of sharp copies into a glow. `palette.c` re-tints the whole frame, stepping to the next
 tint on each beat. Then the scene is drawn on top, so fresh geometry stays sharp while the
 trail it leaves is what warps and fades.
 
@@ -459,9 +497,13 @@ that asks for none), so that is the size the frame is rendered at, and SDL stret
 window twice as wide. Reduced-resolution feedback buffers are what Milkdrop does too.
 `make bench` re-measures the effects.
 
-15. **The presets** (`scenes/`): with no `--model` given, the show picks one of ten presets
-at random, holds it about 25 seconds and changes on the next beat after that, so the change
-lands with the music rather than mid-bar. Each preset carries its own scene, camera and
+15. **The presets** (`scenes/`): with no `--model` given, the show picks one of ten presets at
+random and holds it sixteen seconds plus up to ten more, drawn per preset from the same seed,
+then changes on the next beat — the random spread is most of why Milkdrop's shows never feel
+scheduled. A big enough hit cuts to the next preset without waiting at all: the three bands
+added together crossing a threshold changes it there and then, and that threshold then doubles
+and eases back over twenty seconds, which is what stops a loud chorus changing the preset on
+every frame of it. Three of the ten wear the track's cover art. Each preset carries its own scene, camera and
 `VisualKnobs`, which is what makes the effect chain's behaviour part of the preset instead
 of a constant buried in the effects. `make test IMAGES=1` writes each preset's settled frame
 to `build/images/preset-<name>.ppm`, so they can be looked at without running the app.
@@ -476,14 +518,14 @@ the same PPM writer the draw tests dump images with. Playing and rendering end w
 music does; following keeps going, idling, because the player being paused is not a reason
 to quit.
 
-Triangles that fall outside the viewport are skipped: the rasteriser requires on-screen corners and there is no clipping stage yet.
 
 Still missing:
 
-- **Triangle clipping.** Lines are clipped (a waveform is meant to run off the edge), but a
-  triangle with any corner outside the frame is still dropped whole, so a preset has to keep
-  its geometry inside the viewport. That is why the tunnel and fractal presets draw something
-  small and let the feedback zoom enlarge it, rather than drawing a full-screen tube.
+- **Near-plane clipping.** A triangle may now hang off any edge of the frame and be cut to it,
+  but one with a corner *behind the camera* is still dropped whole rather than cut at the
+  plane. The perspective divide has already turned such a corner into meaningless coordinates
+  by the time the rasteriser sees it, so it is rejected earlier, on the `w` the projection
+  reports. Cutting the triangle there instead is the upgrade.
 - **A radial warp.** Milkdrop's `warp` ripples the feedback by distance from the centre. The
   sampler walks its source point by a constant per pixel, which is what makes it fast; a
   radial term would have to be computed per pixel, so it was left out rather than shipped as
