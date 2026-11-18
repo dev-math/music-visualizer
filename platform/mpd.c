@@ -3,11 +3,12 @@
 // line for fork(); the app build does not, so the file asks for itself.
 #define _POSIX_C_SOURCE 200809L
 
-#include "platform/mpd.h"
+#include "platform/mpd_internal.h"
 
 #include <assert.h>
 #include <errno.h>
 #include <netdb.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,21 +16,11 @@
 #include <sys/time.h>
 #include <unistd.h>
 
-// One line of the protocol. The longest thing we read is a path plus its
-// key, and anything longer is refused.
-enum { LINE_MAX_LENGTH = MPD_PATH_MAX + 64 };
-
 // A wedged server must not stall the visuals: one second is far longer than a
 // loopback round trip and far shorter than a dropped frame matters.
 static const long TIMEOUT_SECONDS = 1;
 
-struct Mpd {
-    int socket;
-};
-
-// Copies the next line into out without its newline. False at the end of the
-// input or when the line is too long to hold.
-static bool read_line(const char **cursor, char *out, size_t size) {
+bool Mpd_NextLine(const char **cursor, char *out, size_t size) {
     if (**cursor == '\0')
         return false;
 
@@ -94,8 +85,7 @@ static bool apply_field(const char *key, const char *value, MpdStatus *status,
     return true; // everything else is someone else's business
 }
 
-// Splits "key: value" in place. A line without ": " is not a field.
-static bool split_field(char *line, char **outKey, char **outValue) {
+bool Mpd_SplitField(char *line, char **outKey, char **outValue) {
     char *separator = strstr(line, ": ");
     if (separator == NULL)
         return false;
@@ -113,7 +103,7 @@ bool Mpd_ParseStatus(const char *response, MpdStatus *outStatus) {
     char line[LINE_MAX_LENGTH];
     bool sawState = false;
 
-    while (read_line(&cursor, line, sizeof line)) {
+    while (Mpd_NextLine(&cursor, line, sizeof line)) {
         if (strcmp(line, "OK") == 0) {
             if (!sawState)
                 fprintf(stderr, "ERROR: mpd sent no state\n");
@@ -127,7 +117,7 @@ bool Mpd_ParseStatus(const char *response, MpdStatus *outStatus) {
 
         char *key = NULL;
         char *value = NULL;
-        if (!split_field(line, &key, &value)) {
+        if (!Mpd_SplitField(line, &key, &value)) {
             fprintf(stderr,
                     "ERROR: mpd sent a line that is not \"key: value\": %s\n",
                     line);
@@ -184,7 +174,7 @@ static bool read_reply(int socketHandle, char *out, size_t size) {
     return false;
 }
 
-static bool send_all(int socketHandle, const char *text) {
+bool Mpd_SendAll(int socketHandle, const char *text) {
     size_t left = strlen(text);
     while (left > 0) {
         ssize_t sent = send(socketHandle, text, left, 0);
@@ -257,6 +247,19 @@ static bool read_greeting(int socketHandle) {
     return false;
 }
 
+// MPD hands a picture over in chunks of its own choosing, and the default is
+// 8 KiB -- ninety-odd round trips for a megabyte cover, in the middle of the
+// frame loop. Asking once per connection for a bigger chunk makes the usual
+// cover arrive whole. The answer is deliberately not inspected: a server too
+// old to know the command refuses it, and the chunk loop works either way,
+// so there is nothing to decide on.
+static void raise_binary_limit(int socketHandle) {
+    static const char *const REQUEST = "binarylimit 1048576\n";
+    char reply[LINE_MAX_LENGTH];
+    if (Mpd_SendAll(socketHandle, REQUEST))
+        read_reply(socketHandle, reply, sizeof reply);
+}
+
 Mpd *Mpd_Connect(const char *host, int port) {
     assert(host != NULL && port > 0);
 
@@ -267,6 +270,7 @@ Mpd *Mpd_Connect(const char *host, int port) {
         close(opened);
         return NULL;
     }
+    raise_binary_limit(opened);
 
     Mpd *mpd = calloc(1, sizeof *mpd);
     if (mpd == NULL) {
@@ -287,7 +291,7 @@ bool Mpd_Poll(Mpd *mpd, MpdStatus *outStatus) {
                                        "currentsong\n"
                                        "command_list_end\n";
     char reply[4096];
-    if (!send_all(mpd->socket, REQUEST) ||
+    if (!Mpd_SendAll(mpd->socket, REQUEST) ||
         !read_reply(mpd->socket, reply, sizeof reply))
         return false;
 
