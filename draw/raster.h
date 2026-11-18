@@ -52,6 +52,13 @@ void Draw_FilledTriangleDepth(Framebuffer *fb, Vertex v0, Vertex v1, Vertex v2,
 void Draw_LineClipped(Framebuffer *fb, Pixel p0, Pixel p1, Color color,
                       DrawBlend blend);
 
+// The three edges of the triangle, each clipped to fb the way
+// Draw_LineClipped clips one. This is the wireframe counterpart to
+// Draw_FilledTriangleDepth: corners outside fb are fine and only the
+// visible part of each edge is drawn.
+void Draw_TrianglePerimeterClipped(Framebuffer *fb, Pixel p0, Pixel p1,
+                                   Pixel p2, Color color);
+
 // A square dot `size` pixels across (>= 1), clipped to fb. A dot of 1 is
 // the single pixel at `centre`; a bigger one grows right and down from it,
 // which is how Milkdrop's thick dots sit on their point.

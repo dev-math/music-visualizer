@@ -110,6 +110,15 @@ void Draw_LineClipped(Framebuffer *fb, Pixel p0, Pixel p1, Color color,
         line_blended(fb, p0, p1, color, blend);
 }
 
+void Draw_TrianglePerimeterClipped(Framebuffer *fb, Pixel p0, Pixel p1,
+                                   Pixel p2, Color color) {
+    assert(fb != NULL);
+
+    Draw_LineClipped(fb, p0, p1, color, DRAW_REPLACE);
+    Draw_LineClipped(fb, p1, p2, color, DRAW_REPLACE);
+    Draw_LineClipped(fb, p0, p2, color, DRAW_REPLACE);
+}
+
 void Draw_Dot(Framebuffer *fb, Pixel centre, int size, Color color,
               DrawBlend blend) {
     assert(fb != NULL && size >= 1);

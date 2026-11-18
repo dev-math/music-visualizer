@@ -459,6 +459,37 @@ static int should_interpolate_depth_across_the_triangle(void) {
     return CHECK_RESULT();
 }
 
+// Inside the frame the clipped perimeter owes exactly what the asserting
+// one draws; outside it, it must draw the visible part rather than abort.
+static int should_draw_the_same_perimeter_as_the_unclipped_one(void) {
+    Framebuffer *clipped = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *plain = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(clipped != NULL && plain != NULL);
+
+    Pixel p0 = {2, 1}, p1 = {13, 4}, p2 = {5, 10};
+    Draw_TrianglePerimeterClipped(clipped, p0, p1, p2, RED);
+    Draw_TrianglePerimeter(plain, p0, p1, p2, RED);
+
+    for (int index = 0; index < TEST_WIDTH * TEST_HEIGHT; index++)
+        CHECK_AND_FAIL(clipped->pixels[index] == plain->pixels[index]);
+
+    Framebuffer_Destroy(plain);
+    Framebuffer_Destroy(clipped);
+    return CHECK_RESULT();
+}
+
+static int
+should_clip_a_perimeter_that_leaves_the_frame(const triangleTestCases *tc) {
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    Draw_TrianglePerimeterClipped(fb, tc->p0, tc->p1, tc->p2, RED);
+
+    CHECK(count_pixels_with_color(fb, RED) > 0);
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
 // How far outside the frame the clipping cases below reach. The reference
 // framebuffer is padded by this much on every side, so a triangle that
 // leaves the frame still lands inside the reference.
@@ -822,6 +853,10 @@ int main(void) {
 
     CHECK_EACH_CASE(degenerate_cases,
                     should_draw_nothing_for_a_degenerate_triangle);
+
+    CHECK_RUN(should_draw_the_same_perimeter_as_the_unclipped_one);
+    CHECK_EACH_CASE(triangle_outside_cases,
+                    should_clip_a_perimeter_that_leaves_the_frame);
 
     static const triangleTestCases clipped_triangles[] = {
         {"first corner off the left", {-6, 4}, {12, 1}, {10, 10}},
