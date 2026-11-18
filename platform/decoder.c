@@ -3,6 +3,7 @@
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/mathematics.h>
+#include <libavutil/pixfmt.h>
 #include <libswresample/swresample.h>
 #include <limits.h>
 #include <stdio.h>
@@ -193,6 +194,177 @@ bool Decoder_LoadTrack(const char *filepath, AudioTrack *outTrack) {
 
     outTrack->sampleRate = DECODER_SAMPLE_RATE;
     return true;
+}
+
+// --- cover art --------------------------------------------------------
+//
+// A cover is a still picture ffmpeg has already decoded the container for:
+// after avformat_find_stream_info it is waiting as `stream->attached_pic`,
+// one packet needing no read loop. Turning its pixels into ours is our own
+// arithmetic, which is why no scaling library is linked.
+
+static unsigned clamp_channel(float value) {
+    if (value <= 0.0f)
+        return 0u;
+    return value >= 255.0f ? 255u : (unsigned)(value + 0.5f);
+}
+
+static uint32_t packed(float r, float g, float b) {
+    return (uint32_t)(clamp_channel(r) << 16 | clamp_channel(g) << 8 |
+                      clamp_channel(b));
+}
+
+// JPEG colour is brightness plus two colour-difference channels, at full
+// range (0..255 rather than broadcast's 16..235, which is what the J in
+// YUVJ means), and the two colour planes are stored at half resolution in
+// each direction -- the eye notices detail in brightness far more than in
+// colour. The coefficients are BT.601, the standard JPEG was defined
+// against.
+static uint32_t from_yuv(int y, int u, int v) {
+    float brightness = (float)y;
+    float blueDiff = (float)u - 128.0f;
+    float redDiff = (float)v - 128.0f;
+    return packed(brightness + 1.402f * redDiff,
+                  brightness - 0.344136f * blueDiff - 0.714136f * redDiff,
+                  brightness + 1.772f * blueDiff);
+}
+
+static bool convert_yuv420(const AVFrame *frame, uint32_t *out) {
+    if (frame->data[0] == NULL || frame->data[1] == NULL ||
+        frame->data[2] == NULL)
+        return false;
+
+    for (int y = 0; y < frame->height; y++) {
+        for (int x = 0; x < frame->width; x++) {
+            int brightness = frame->data[0][y * frame->linesize[0] + x];
+            int blue = frame->data[1][(y / 2) * frame->linesize[1] + x / 2];
+            int red = frame->data[2][(y / 2) * frame->linesize[2] + x / 2];
+            out[y * frame->width + x] = from_yuv(brightness, blue, red);
+        }
+    }
+    return true;
+}
+
+static bool convert_rgb24(const AVFrame *frame, uint32_t *out) {
+    if (frame->data[0] == NULL)
+        return false;
+
+    for (int y = 0; y < frame->height; y++) {
+        const uint8_t *row = frame->data[0] + (size_t)y * frame->linesize[0];
+        for (int x = 0; x < frame->width; x++)
+            out[y * frame->width + x] = (uint32_t)row[x * 3] << 16 |
+                                        (uint32_t)row[x * 3 + 1] << 8 |
+                                        (uint32_t)row[x * 3 + 2];
+    }
+    return true;
+}
+
+static bool convert_gray(const AVFrame *frame, uint32_t *out) {
+    if (frame->data[0] == NULL)
+        return false;
+
+    for (int y = 0; y < frame->height; y++) {
+        const uint8_t *row = frame->data[0] + (size_t)y * frame->linesize[0];
+        for (int x = 0; x < frame->width; x++) {
+            uint32_t level = row[x];
+            out[y * frame->width + x] = level << 16 | level << 8 | level;
+        }
+    }
+    return true;
+}
+
+// The formats covers actually come in: JPEG (by far the most of them), PNG,
+// and the occasional greyscale. Anything else is refused out loud rather
+// than guessed at -- a wrong guess here would show as a picture in the wrong
+// colours, which is harder to understand than no picture at all.
+static bool convert_frame(const char *filepath, const AVFrame *frame,
+                          uint32_t *out) {
+    switch (frame->format) {
+    case AV_PIX_FMT_YUVJ420P:
+    case AV_PIX_FMT_YUV420P:
+        return convert_yuv420(frame, out);
+    case AV_PIX_FMT_RGB24:
+        return convert_rgb24(frame, out);
+    case AV_PIX_FMT_GRAY8:
+        return convert_gray(frame, out);
+    default:
+        fprintf(stderr,
+                "ERROR: %s: cover art in an unsupported pixel format (%d)\n",
+                filepath, frame->format);
+        return false;
+    }
+}
+
+// The stream a container keeps its cover in, or -1. The disposition flag is
+// what separates a cover from a real video track: a music video would be a
+// stream to decode continuously, a cover is one picture.
+static int find_cover_stream(const AVFormatContext *format) {
+    for (unsigned index = 0; index < format->nb_streams; index++) {
+        const AVStream *stream = format->streams[index];
+        if ((stream->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0 &&
+            stream->attached_pic.size > 0)
+            return (int)index;
+    }
+    return -1;
+}
+
+static bool decode_cover(const char *filepath, AVStream *stream,
+                         uint32_t **outPixels, int *outWidth, int *outHeight) {
+    const AVCodec *codec = avcodec_find_decoder(stream->codecpar->codec_id);
+    if (codec == NULL)
+        return report(filepath, "has cover art in an unknown format in", 0),
+               false;
+
+    AVCodecContext *context = avcodec_alloc_context3(codec);
+    AVFrame *frame = av_frame_alloc();
+    bool decoded = false;
+
+    if (context != NULL && frame != NULL &&
+        avcodec_parameters_to_context(context, stream->codecpar) >= 0 &&
+        avcodec_open2(context, codec, NULL) >= 0 &&
+        avcodec_send_packet(context, &stream->attached_pic) >= 0 &&
+        avcodec_receive_frame(context, frame) >= 0 && frame->width > 0 &&
+        frame->height > 0) {
+        uint32_t *pixels = calloc((size_t)frame->width * (size_t)frame->height,
+                                  sizeof *pixels);
+        if (pixels != NULL && convert_frame(filepath, frame, pixels)) {
+            *outPixels = pixels;
+            *outWidth = frame->width;
+            *outHeight = frame->height;
+            decoded = true;
+        } else {
+            free(pixels);
+        }
+    }
+
+    av_frame_free(&frame);
+    avcodec_free_context(&context);
+    if (!decoded)
+        fprintf(stderr, "ERROR: %s: cannot decode the cover art\n", filepath);
+    return decoded;
+}
+
+bool Decoder_LoadCover(const char *filepath, uint32_t **outPixels,
+                       int *outWidth, int *outHeight) {
+    *outPixels = NULL;
+    *outWidth = 0;
+    *outHeight = 0;
+
+    AVFormatContext *format = NULL;
+    if (avformat_open_input(&format, filepath, NULL, NULL) < 0)
+        return false;
+
+    bool loaded = false;
+    if (avformat_find_stream_info(format, NULL) >= 0) {
+        int index = find_cover_stream(format);
+        // No cover is the ordinary case and not worth a word.
+        if (index >= 0)
+            loaded = decode_cover(filepath, format->streams[index], outPixels,
+                                  outWidth, outHeight);
+    }
+
+    avformat_close_input(&format);
+    return loaded;
 }
 
 void AudioTrack_Destroy(AudioTrack *track) {

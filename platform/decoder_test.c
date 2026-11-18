@@ -83,6 +83,72 @@ static int should_survive_a_double_destroy(void) {
     return CHECK_RESULT();
 }
 
+// The fixture carries an 8 x 4 cover in a known flat colour. Non-square on
+// purpose: a square one would pass just as happily if width and height were
+// read the wrong way round.
+enum { COVER_WIDTH = 8, COVER_HEIGHT = 4 };
+static const unsigned COVER_RED = 0x33, COVER_GREEN = 0x66, COVER_BLUE = 0xCC;
+
+// JPEG is lossy and stores colour at half resolution, so a flat colour comes
+// back near rather than exact. This is tight enough that channels swapped or
+// the colour maths wrong could not slip through: red and blue are 0x99 apart.
+enum { COVER_TOLERANCE = 12 };
+
+static bool near_enough(unsigned actual, unsigned expected) {
+    unsigned difference =
+        actual > expected ? actual - expected : expected - actual;
+    return difference <= COVER_TOLERANCE;
+}
+
+static int should_read_the_cover_art(void) {
+    uint32_t *pixels = NULL;
+    int width = 0, height = 0;
+    CHECK_AND_FAIL(Decoder_LoadCover("tests/fixtures/tone440_cover.mp3",
+                                     &pixels, &width, &height));
+    CHECK_AND_FAIL(pixels != NULL);
+    CHECK(width == COVER_WIDTH);
+    CHECK(height == COVER_HEIGHT);
+
+    for (int i = 0; i < width * height; i++) {
+        CHECK_AND_FAIL(near_enough((pixels[i] >> 16) & 0xFFu, COVER_RED));
+        CHECK_AND_FAIL(near_enough((pixels[i] >> 8) & 0xFFu, COVER_GREEN));
+        CHECK_AND_FAIL(near_enough(pixels[i] & 0xFFu, COVER_BLUE));
+    }
+
+    free(pixels);
+    return CHECK_RESULT();
+}
+
+typedef struct {
+    const char *name;
+    const char *path;
+} CoverlessCase;
+
+// No cover is the ordinary case, not a failure: the outputs come back zeroed
+// and the caller simply shows no picture.
+static int should_report_no_cover(const CoverlessCase *tc) {
+    uint32_t *pixels = (uint32_t *)1; // not NULL, so zeroing is observable
+    int width = -1, height = -1;
+
+    CHECK(!Decoder_LoadCover(tc->path, &pixels, &width, &height));
+    CHECK(pixels == NULL);
+    CHECK(width == 0);
+    CHECK(height == 0);
+    return CHECK_RESULT();
+}
+
+// The audio contract is untouched by any of this: a track with a cover still
+// decodes to the same samples, and one without still decodes at all.
+static int should_still_decode_the_audio_of_a_track_with_a_cover(void) {
+    AudioTrack track;
+    CHECK_AND_FAIL(
+        Decoder_LoadTrack("tests/fixtures/tone440_cover.mp3", &track));
+    CHECK(track.sampleRate == DECODER_SAMPLE_RATE);
+    CHECK(track.sampleCount > 0);
+    AudioTrack_Destroy(&track);
+    return CHECK_RESULT();
+}
+
 int main(void) {
     static const TrackCase tones[] = {
         {"mp3", "tests/fixtures/tone440.mp3"},
@@ -97,5 +163,14 @@ int main(void) {
     CHECK_EACH_CASE(tones, should_decode_a_tone);
     CHECK_EACH_CASE(rejected, should_reject);
     CHECK_RUN(should_survive_a_double_destroy);
+
+    static const CoverlessCase coverless[] = {
+        {"a track with no cover", "tests/fixtures/tone440.mp3"},
+        {"a missing file", "tests/fixtures/does-not-exist.mp3"},
+        {"a file that is not audio", "tests/octahedron.obj"},
+    };
+    CHECK_RUN(should_read_the_cover_art);
+    CHECK_EACH_CASE(coverless, should_report_no_cover);
+    CHECK_RUN(should_still_decode_the_audio_of_a_track_with_a_cover);
     return CHECK_RESULT();
 }

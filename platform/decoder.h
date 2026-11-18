@@ -2,6 +2,7 @@
 #define PLATFORM_DECODER_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 // Decoded audio, ready to be analysed: one float per sample, channels mixed
 // down to mono, at DECODER_SAMPLE_RATE. The whole track is held in memory
@@ -24,5 +25,21 @@ typedef struct {
 bool Decoder_LoadTrack(const char *filepath, AudioTrack *outTrack);
 
 void AudioTrack_Destroy(AudioTrack *track);
+
+// Reads the cover art a track carries: *outPixels receives
+// *outWidth * *outHeight packed 0x00RRGGBB pixels, row by row from the top,
+// which the caller frees with free().
+//
+// Returns false with everything zeroed when the file has NO cover, which is
+// the ordinary case for most files and says nothing to stderr -- a missing
+// cover is not a failure, it is an answer. A cover that is there but cannot
+// be decoded does print why, and still returns false, so the show carries on
+// without one either way.
+//
+// Separate from Decoder_LoadTrack on purpose: the audio contract above stays
+// exactly as it was, and a picture nobody can read can never cost you the
+// music.
+bool Decoder_LoadCover(const char *filepath, uint32_t **outPixels,
+                       int *outWidth, int *outHeight);
 
 #endif
