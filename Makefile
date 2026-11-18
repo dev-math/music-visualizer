@@ -36,9 +36,11 @@ BENCH_BINS := $(patsubst %.c,build/bench/%,$(wildcard */*_benchmark_test.c))
 IMAGE_NAME := cg-visualizer
 
 # What `make run` opens; override with `make run MODEL=path/to.obj` and
-# `MUSIC=path/to/track.m4a`. Without MUSIC the scene animates on its own.
+# `MUSIC=path/to/track.m4a`. Without MUSIC the scene animates on its own, and
+# without MODEL it draws the scene with no mesh in it.
 MODEL ?= tests/octahedron.obj
 MUSIC ?=
+MODEL_FLAG = $(if $(MODEL),--model $(MODEL))
 
 # Tools come from mise.toml; `mise exec` works without shell activation.
 DEVCONTAINER := mise exec -- devcontainer
@@ -67,7 +69,7 @@ run:
 	$(WATCHEXEC) --restart --exts c,h -- $(MAKE) run
 else
 run: $(DEBUG_BIN)
-	./$(DEBUG_BIN) $(MODEL) $(MUSIC)
+	./$(DEBUG_BIN) $(MUSIC) $(MODEL_FLAG)
 endif
 
 watch:

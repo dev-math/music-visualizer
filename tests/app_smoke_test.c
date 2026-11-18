@@ -70,19 +70,23 @@ static int wait_for_exit(pid_t pid) {
 
 // Starts the app headless, or -1 if it could not be forked. The child never
 // returns: it either becomes the app or exits 127.
-static pid_t start_app(const char *track) {
+static pid_t start_app_argv(char *const argv[]) {
     pid_t pid = fork();
     if (pid != 0)
         return pid;
 
     setenv("SDL_VIDEO_DRIVER", "dummy", 1);
     setenv("SDL_AUDIO_DRIVER", "dummy", 1);
-    if (track != NULL)
-        execl(APP_BIN, APP_BIN, MODEL, track, (char *)NULL);
-    else
-        execl(APP_BIN, APP_BIN, MODEL, (char *)NULL);
+    execv(APP_BIN, argv);
     perror(APP_BIN);
     _exit(127);
+}
+
+static pid_t start_app(const char *track) {
+    char *playing[] = {(char *)APP_BIN, (char *)track, "--model", (char *)MODEL,
+                       NULL};
+    char *silent[] = {(char *)APP_BIN, "--model", (char *)MODEL, NULL};
+    return start_app_argv(track != NULL ? playing : silent);
 }
 
 static int should_exit_cleanly_on_quit(const SmokeCase *c) {
@@ -125,6 +129,26 @@ static int should_exit_when_the_track_ends(void) {
     return CHECK_RESULT();
 }
 
+// Arguments it must turn down rather than start on, so a typo cannot end up
+// looking like a working run with no music in it.
+typedef struct {
+    const char *name;
+    const char *first;
+    const char *second; // NULL leaves it off the command line
+} RefusedCase;
+
+static int should_refuse_the_arguments(const RefusedCase *c) {
+    char *argv[] = {(char *)APP_BIN, (char *)c->first, (char *)c->second, NULL};
+    pid_t pid = start_app_argv(argv);
+    CHECK_AND_FAIL(pid != -1);
+
+    int status = wait_for_exit(pid);
+    CHECK_AND_FAIL(status != -1);
+    CHECK_AND_FAIL(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) != 0);
+    return CHECK_RESULT();
+}
+
 int main(void) {
     // The dummy driver presents through SDL's software renderer. The offscreen
     // driver goes through EGL/Mesa instead, whose leaks LeakSanitizer reports
@@ -143,5 +167,13 @@ int main(void) {
     };
     CHECK_EACH_CASE(cases, should_exit_cleanly_on_quit);
     CHECK_RUN(should_exit_when_the_track_ends);
+
+    static const RefusedCase refused[] = {
+        {.name = "an unknown option", .first = "--zoom"},
+        {.name = "--model with no path", .first = "--model"},
+        {.name = "a track that cannot be decoded", .first = "no-such-file.mp3"},
+        {.name = "two tracks", .first = "one.mp3", .second = "two.mp3"},
+    };
+    CHECK_EACH_CASE(refused, should_refuse_the_arguments);
     return CHECK_RESULT();
 }

@@ -1,3 +1,4 @@
+#include "app/show.h"
 #include "core/features.h"
 #include "core/pipeline.h"
 #include "core/scene.h"
@@ -10,7 +11,14 @@
 #include "platform/window.h"
 #include <math.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
+#include <string.h>
+
+// The wiring: this file turns command-line arguments into one source of
+// frames and one place to put them, hands both to the frame loop in app/, and
+// owns the two pieces that need SDL (the window sink and playing a track
+// through the speaker). Everything else it touches is SDL-free.
 
 // The frame is rendered smaller than the window and stretched to fit: the
 // feedback warp and the blur both touch every pixel, and at 1024x768 they
@@ -70,144 +78,215 @@ static Vector3f ripple(float u, float v, const FrameParams *params) {
 static SceneNode sceneChildren[2];
 static SceneNode sceneRoot;
 
-// The mesh arrives at runtime, so the tree is wired up once at startup.
+static SceneNode ring_node(void) {
+    return (SceneNode){.name = "ring",
+                       .kind = SCENE_NODE_SURFACE,
+                       .rest = SCENE_POSE_REST,
+                       .bindings = RING_BINDINGS,
+                       .bindingCount = 2,
+                       .surface = ripple,
+                       .surfaceColumns = 64,
+                       .surfaceRows = 12,
+                       .color = 0x0B486B};
+}
+
+static SceneNode mesh_node(const Model *model) {
+    return (SceneNode){.name = "mesh",
+                       .kind = SCENE_NODE_MODEL,
+                       .rest = SCENE_POSE_REST,
+                       .bindings = MESH_BINDINGS,
+                       .bindingCount = 3,
+                       .model = model};
+}
+
+// The mesh is optional and arrives at runtime, so the tree is wired up once
+// at startup: without one the ring is the whole show.
 static const SceneNode *build_scene(const Model *model) {
-    sceneChildren[0] = (SceneNode){.name = "mesh",
-                                   .kind = SCENE_NODE_MODEL,
-                                   .rest = SCENE_POSE_REST,
-                                   .bindings = MESH_BINDINGS,
-                                   .bindingCount = 3,
-                                   .model = model};
-    sceneChildren[1] = (SceneNode){.name = "ring",
-                                   .kind = SCENE_NODE_SURFACE,
-                                   .rest = SCENE_POSE_REST,
-                                   .bindings = RING_BINDINGS,
-                                   .bindingCount = 2,
-                                   .surface = ripple,
-                                   .surfaceColumns = 64,
-                                   .surfaceRows = 12,
-                                   .color = 0x0B486B};
+    int count = 0;
+    sceneChildren[count++] = ring_node();
+    if (model != NULL)
+        sceneChildren[count++] = mesh_node(model);
+
     sceneRoot = (SceneNode){.name = "root",
                             .kind = SCENE_NODE_GROUP,
                             .rest = SCENE_POSE_REST,
                             .bindings = ROOT_BINDINGS,
                             .bindingCount = 1,
                             .children = sceneChildren,
-                            .childCount = 2};
+                            .childCount = count};
     return &sceneRoot;
 }
 
-// Everything the frame loop reads: the mesh, the music (empty when none was
-// given) and the beat history the features are measured against.
+// Everything the frame loop reads to answer "what is the music doing now":
+// the track (empty when none was given), the beat history the features are
+// measured against, and how much wall time is still waiting to become frames.
 typedef struct {
-    Model model;
     AudioTrack track;
     FeatureTracker tracker;
     bool hasAudio;
-} Show;
+    double previous; // last clock reading, in seconds
+    double lag;      // wall time not yet turned into frames, in milliseconds
+    float seconds;
+} Playback;
 
 // Measures the window of samples under the playback cursor, or stands in for
 // it with a sine when there is no track: either way the scene gets the same
 // kind of numbers. False means the music ran out, and a show is as long as
 // its music; without a track there is nothing to run out of.
-static bool listen(Show *show, FrameParams *params) {
-    if (!show->hasAudio) {
+static bool listen(Playback *playback, FrameParams *params) {
+    if (!playback->hasAudio) {
         params->audio = Features_Idle(params->seconds);
         return true;
     }
 
-    Speaker_Feed(&show->track);
+    Speaker_Feed(&playback->track);
     int played = Speaker_PlayedSamples();
-    if (played + FEATURES_WINDOW > show->track.sampleCount)
+    if (played + FEATURES_WINDOW > playback->track.sampleCount)
         return false;
 
-    params->audio =
-        FeatureTracker_Update(&show->tracker, show->track.samples + played,
-                              FEATURES_WINDOW, show->track.sampleRate);
+    params->audio = FeatureTracker_Update(
+        &playback->tracker, playback->track.samples + played, FEATURES_WINDOW,
+        playback->track.sampleRate);
     return true;
 }
 
-static void show_destroy(Show *show) {
-    AudioTrack_Destroy(&show->track);
-    Model_Destroy(&show->model);
+// Scene time advances in whole frames of MS_PER_UPDATE, however long the
+// wall clock says has passed, so the animation runs at the same speed on a
+// machine that renders faster or slower than 30 fps.
+static bool playback_next(void *state, FrameParams *outParams) {
+    Playback *playback = state;
+
+    double current = Clock_Seconds();
+    playback->lag += (current - playback->previous) * 1000.0;
+    playback->previous = current;
+    while (playback->lag >= MS_PER_UPDATE) {
+        playback->seconds += (float)(MS_PER_UPDATE / 1000.0);
+        playback->lag -= MS_PER_UPDATE;
+    }
+
+    outParams->seconds = playback->seconds;
+    return listen(playback, outParams);
 }
 
-static void run(Show *show, Pipeline *pipeline) {
-    const SceneNode *root = build_scene(&show->model);
-    bool running = true;
-    FrameParams params = {0};
-    double previous = Clock_Seconds();
-    double lag = 0.0;
+static bool window_present(void *state, const Framebuffer *fb,
+                           const FrameParams *params, ShowInput *outInput) {
+    (void)state;
+    (void)params;
+    Window_Present(Framebuffer_Pixels(fb));
 
-    while (running) {
-        double current = Clock_Seconds();
-        lag += (current - previous) * 1000;
-        previous = current;
-
-        WindowEvent event;
-        while (Window_PollEvent(&event)) {
-            if (event.type == WINDOW_EVENT_QUIT ||
-                (event.type == WINDOW_EVENT_KEY_DOWN &&
-                 event.key == WINDOW_KEY_ESCAPE)) {
-                running = false;
-            }
-            if (event.type == WINDOW_EVENT_KEY_DOWN &&
-                event.key == WINDOW_KEY_W) {
-                params.wireframe = !params.wireframe;
-            }
-        }
-
-        while (lag >= MS_PER_UPDATE) {
-            params.seconds += (float)(MS_PER_UPDATE / 1000.0);
-            lag -= MS_PER_UPDATE;
-        }
-
-        if (!listen(show, &params))
-            break;
-
-        const Framebuffer *frame =
-            Pipeline_RenderFrame(pipeline, root, &CAMERA, &params);
-        Window_Present(Framebuffer_Pixels(frame));
+    WindowEvent event;
+    while (Window_PollEvent(&event)) {
+        if (event.type == WINDOW_EVENT_QUIT)
+            outInput->quit = true;
+        if (event.type != WINDOW_EVENT_KEY_DOWN)
+            continue;
+        if (event.key == WINDOW_KEY_ESCAPE)
+            outInput->quit = true;
+        if (event.key == WINDOW_KEY_W)
+            outInput->toggleWireframe = true;
     }
+    return true;
+}
+
+typedef struct {
+    const char *track;     // NULL runs the idle animation
+    const char *modelPath; // NULL draws the scene without a mesh
+} Options;
+
+static void print_usage(const char *program) {
+    fprintf(stderr, "ERROR: usage %s [track.mp3] [--model file.obj]\n",
+            program);
+}
+
+// One positional argument, the track, plus flags. An unknown flag, a flag
+// without its value or a second positional is refused rather than ignored:
+// a typo that silently drops the music is worse than not starting.
+static bool parse_options(int argc, char **argv, Options *outOptions) {
+    for (int i = 1; i < argc; i++) {
+        const char *argument = argv[i];
+        if (strcmp(argument, "--model") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "ERROR: --model needs a path\n");
+                return false;
+            }
+            outOptions->modelPath = argv[++i];
+        } else if (argument[0] == '-') {
+            fprintf(stderr, "ERROR: unknown option %s\n", argument);
+            return false;
+        } else if (outOptions->track != NULL) {
+            fprintf(stderr, "ERROR: more than one track given (%s)\n",
+                    argument);
+            return false;
+        } else {
+            outOptions->track = argument;
+        }
+    }
+    return true;
+}
+
+static bool load_model(const Options *options, Model *model) {
+    if (options->modelPath == NULL)
+        return true;
+    if (!Model_ParseWavefrontObj(options->modelPath, model))
+        return false;
+    Model_FitToUnitBox(model);
+    return true;
+}
+
+// A track that was named but cannot be decoded ends the program: quietly
+// showing the idle animation instead would hide a mistyped filename. A
+// missing audio *device* does not -- the demo still runs, it just has no
+// music to measure.
+static bool open_playback(const Options *options, Playback *playback) {
+    FeatureTracker_Init(&playback->tracker);
+    if (options->track == NULL)
+        return true;
+    if (!Decoder_LoadTrack(options->track, &playback->track))
+        return false;
+    playback->hasAudio = Speaker_Open(playback->track.sampleRate);
+    return true;
+}
+
+static bool run_show(Pipeline *pipeline, Playback *playback,
+                     const Model *model) {
+    FrameSource source = {
+        .name = "track", .Next = playback_next, .state = playback};
+    FrameSink sink = {
+        .name = "window", .Present = window_present, .state = NULL};
+
+    playback->previous = Clock_Seconds();
+    return Show_Run(pipeline, build_scene(model), &CAMERA, &source, &sink);
 }
 
 int main(int argc, char **argv) {
-    if (argc < 2 || argc > 3) {
-        fprintf(stderr, "ERROR: usage %s model.obj [track.mp3]\n", argv[0]);
+    Options options = {0};
+    if (!parse_options(argc, argv, &options)) {
+        print_usage(argv[0]);
         return -1;
     }
 
-    Show show = {0};
-    FeatureTracker_Init(&show.tracker);
-    if (!Model_ParseWavefrontObj(argv[1], &show.model))
-        return -1;
-    Model_FitToUnitBox(&show.model);
+    Model model = {0};
+    Playback playback = {0};
+    Pipeline *pipeline = NULL;
+    bool ok =
+        load_model(&options, &model) && open_playback(&options, &playback);
 
-    // Without music the visuals still run, on Features_Idle: a demo should
-    // not die because an audio device is missing.
-    show.hasAudio = argc == 3 && Decoder_LoadTrack(argv[2], &show.track) &&
-                    Speaker_Open(show.track.sampleRate);
-
-    int effectCount = 0;
-    const Plugin *const *effects = Effects_Default(&effectCount);
-    Pipeline *pipeline =
-        Pipeline_Create(FRAME_WIDTH, FRAME_HEIGHT, effects, effectCount);
-    if (pipeline == NULL) {
-        show_destroy(&show);
-        return -1;
+    if (ok) {
+        int effectCount = 0;
+        const Plugin *const *effects = Effects_Default(&effectCount);
+        pipeline =
+            Pipeline_Create(FRAME_WIDTH, FRAME_HEIGHT, effects, effectCount);
+        ok = pipeline != NULL &&
+             Window_Open("cg-project", FRAME_WIDTH, FRAME_HEIGHT, WINDOW_SCALE);
     }
-
-    if (!Window_Open("cg-project", FRAME_WIDTH, FRAME_HEIGHT, WINDOW_SCALE)) {
-        Window_Close();
-        Pipeline_Destroy(pipeline);
-        show_destroy(&show);
-        return -1;
-    }
-
-    run(&show, pipeline);
+    if (ok)
+        ok = run_show(pipeline, &playback,
+                      options.modelPath != NULL ? &model : NULL);
 
     Speaker_Close();
     Window_Close();
     Pipeline_Destroy(pipeline);
-    show_destroy(&show);
+    AudioTrack_Destroy(&playback.track);
+    Model_Destroy(&model);
+    return ok ? 0 : -1;
 }
