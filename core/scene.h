@@ -80,6 +80,11 @@ typedef enum {
     SCENE_SOURCE_TREBLE,
     SCENE_SOURCE_BEAT,          // 1 on the window a beat starts, else 0
     SCENE_SOURCE_BEAT_STRENGTH, // how far over the threshold that window was
+    // 1 on the window a beat starts and easing back to 0 over a fraction of
+    // a second. This is the one to bind anything that MOVES to: a beat lasts
+    // a single 33 ms frame, which the eye reads as a flicker rather than a
+    // kick.
+    SCENE_SOURCE_BEAT_PULSE,
 } SceneSource;
 
 typedef enum {

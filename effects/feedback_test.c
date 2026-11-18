@@ -155,7 +155,8 @@ static int should_turn_the_frame(void) {
 // The preset sets the resting motion and the music moves it from there.
 static int should_be_driven_by_the_music(void) {
     AudioFeatures silent = {0};
-    AudioFeatures loud = {.bass = 1.0f, .mid = 1.0f, .beat = true};
+    AudioFeatures loud = {
+        .bass = 1.0f, .mid = 1.0f, .beat = true, .beatPulse = 1.0f};
     VisualKnobs drifting = {
         .zoomRate = 0.015f, .fade = 0.06f, .audioGain = 1.0f};
 
@@ -171,12 +172,42 @@ static int should_be_driven_by_the_music(void) {
     return CHECK_RESULT();
 }
 
+// The kick has to outlive the window the beat was detected in. `beat` is
+// true for one window -- one 33 ms frame -- so a warp driven by the flag
+// jumped for a single frame and was gone before anyone saw it. Driven by the
+// pulse, a frame where the beat has already passed still carries most of the
+// kick.
+static int should_keep_kicking_after_the_beat_window(void) {
+    VisualKnobs driven = {.audioGain = 1.0f};
+    AudioFeatures onTheBeat = {.beat = true, .beatPulse = 1.0f};
+    AudioFeatures justAfter = {.beat = false, .beatPulse = 0.7f};
+    AudioFeatures wellAfter = {.beat = false, .beatPulse = 0.0f};
+
+    FeedbackWarp kick = Feedback_WarpFor(&driven, &onTheBeat);
+    FeedbackWarp easing = Feedback_WarpFor(&driven, &justAfter);
+    FeedbackWarp settled = Feedback_WarpFor(&driven, &wellAfter);
+
+    CHECK(kick.zoom > easing.zoom);
+    CHECK(easing.zoom > settled.zoom);
+    CHECK(kick.radians > easing.radians);
+    CHECK(easing.radians > settled.radians);
+
+    // And the flag on its own does nothing, so the one-frame flicker is
+    // gone rather than merely joined by the pulse.
+    AudioFeatures flagOnly = {.beat = true, .beatPulse = 0.0f};
+    FeedbackWarp ignored = Feedback_WarpFor(&driven, &flagOnly);
+    CHECK(ignored.zoom == settled.zoom);
+    CHECK(ignored.radians == settled.radians);
+    return CHECK_RESULT();
+}
+
 // A preset that asks for nothing gets nothing: no zoom, no turn, no fade.
 // Zero has to mean "leave the frame alone", or every scene would need to
 // remember to neutralise the chain.
 static int should_leave_the_frame_alone_without_knobs(void) {
     VisualKnobs none = {0};
-    AudioFeatures loud = {.bass = 1.0f, .mid = 1.0f, .beat = true};
+    AudioFeatures loud = {
+        .bass = 1.0f, .mid = 1.0f, .beat = true, .beatPulse = 1.0f};
 
     FeedbackWarp warp = Feedback_WarpFor(&none, &loud);
     CHECK(warp.zoom == 1.0f);
@@ -187,7 +218,8 @@ static int should_leave_the_frame_alone_without_knobs(void) {
 
 // audioGain is what makes a calm preset stay calm through a loud passage.
 static int should_scale_the_music_by_the_presets_gain(void) {
-    AudioFeatures loud = {.bass = 1.0f, .mid = 1.0f, .beat = true};
+    AudioFeatures loud = {
+        .bass = 1.0f, .mid = 1.0f, .beat = true, .beatPulse = 1.0f};
     VisualKnobs calm = {.audioGain = 0.25f};
     VisualKnobs frantic = {.audioGain = 2.0f};
 
@@ -324,6 +356,7 @@ int main(void) {
     CHECK_RUN(should_abort_on_mismatched_frames);
     CHECK_RUN(should_describe_itself_as_a_plugin);
     CHECK_RUN(should_run_through_a_chain);
+    CHECK_RUN(should_keep_kicking_after_the_beat_window);
     CHECK_RUN(should_leave_the_frame_alone_without_knobs);
     CHECK_RUN(should_scale_the_music_by_the_presets_gain);
     CHECK_RUN(should_pivot_where_the_preset_asked);

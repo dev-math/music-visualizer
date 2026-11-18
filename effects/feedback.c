@@ -131,7 +131,10 @@ FeedbackWarp Feedback_WarpFor(const VisualKnobs *knobs,
                               const AudioFeatures *audio) {
     assert(knobs != NULL && audio != NULL);
 
-    float beat = audio->beat ? 1.0f : 0.0f;
+    // The pulse, not the one-frame flag: a kick that lasts a single frame is
+    // not a kick anyone can see. It eases back on its own, so the extra zoom
+    // and spin fade out with it.
+    float beat = audio->beatPulse;
     float gain = knobs->audioGain;
     return (FeedbackWarp){
         .zoom = 1.0f + knobs->zoomRate +

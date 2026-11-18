@@ -31,7 +31,17 @@ static const float SILENT_ENERGY = 1.0e-4f;
 // beat, and how fast a band falls back once the sound stops (1.0 would hold
 // forever, 0.0 would follow every dip).
 static const float BEAT_THRESHOLD = 1.5f;
-static const float BAND_RELEASE = 0.80f;
+
+// Decays, as the time to fall halfway back. Expressed in SECONDS rather than
+// per call on purpose: how often this code runs is the caller's business --
+// one window a frame today, several once the gaps between frames are
+// analysed too -- and a per-call factor silently changes the feel of the
+// whole visualiser when that count changes.
+static const float BAND_HALF_LIFE = 0.10f;
+
+// Long enough for the eye to catch the kick and short enough to be back
+// before the next one at any danceable tempo: 180 bpm is a beat every 333 ms.
+static const float PULSE_HALF_LIFE = 0.12f;
 
 enum { FEATURES_MAX_WINDOW = 1 << 14 };
 
@@ -130,10 +140,14 @@ static float compress(float energy) { return energy / (1.0f + energy); }
 
 // Jump straight to a louder value and slide back down slowly, so a hit is
 // sharp on screen and the decay is smooth.
-static float follow(float previous, float current) {
+static float decayed(float value, float halfLife, float seconds) {
+    return value * powf(0.5f, seconds / halfLife);
+}
+
+static float follow(float previous, float current, float seconds) {
     if (current > previous)
         return current;
-    return previous * BAND_RELEASE + current * (1.0f - BAND_RELEASE);
+    return current + decayed(previous - current, BAND_HALF_LIFE, seconds);
 }
 
 static float history_average(const BandHistory *history) {
@@ -224,16 +238,25 @@ AudioFeatures FeatureTracker_Update(FeatureTracker *tracker,
         level[band] = relative_level(energy[band], &tracker->history[band]);
     }
 
-    tracker->bass = follow(tracker->bass, level[0]);
-    tracker->mid = follow(tracker->mid, level[1]);
-    tracker->treble = follow(tracker->treble, level[2]);
+    float windowSeconds = (float)count / (float)sampleRate;
+    tracker->bass = follow(tracker->bass, level[0], windowSeconds);
+    tracker->mid = follow(tracker->mid, level[1], windowSeconds);
+    tracker->treble = follow(tracker->treble, level[2], windowSeconds);
 
     AudioFeatures features = {tracker->bass, tracker->mid, tracker->treble,
-                              false, 0.0f};
+                              false,         0.0f,         0.0f};
     // Beats are measured on the bass band's raw energy, not its level: the
     // level is already relative to the same average the beat test uses, and
     // comparing a ratio against a ratio would flatten the hit away.
     detect_beat(tracker, energy[0], &features);
+
+    // Full on the window the beat lands, easing back on every window after
+    // it, so a kick is on screen long enough to read as a movement.
+    tracker->beatPulse =
+        features.beat
+            ? 1.0f
+            : decayed(tracker->beatPulse, PULSE_HALF_LIFE, windowSeconds);
+    features.beatPulse = tracker->beatPulse;
 
     for (int band = 0; band < FEATURES_BANDS; band++)
         remember_energy(&tracker->history[band], energy[band]);
@@ -242,5 +265,6 @@ AudioFeatures FeatureTracker_Update(FeatureTracker *tracker,
 
 AudioFeatures Features_Idle(float seconds) {
     float pulse = 0.5f + 0.4f * sinf(seconds * 2.0f);
-    return (AudioFeatures){pulse, pulse * 0.5f, pulse * 0.25f, false, 0.0f};
+    return (AudioFeatures){pulse, pulse * 0.5f, pulse * 0.25f,
+                           false, 0.0f,         0.0f};
 }

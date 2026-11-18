@@ -36,6 +36,14 @@ typedef struct {
     // that window's energy was (1.0 = just over the threshold).
     bool beat;
     float beatStrength;
+    // The same beat, as something you can see: 1 on the window it starts and
+    // decaying smoothly back to 0 over a fraction of a second.
+    //
+    // `beat` is true for one window, which at 30 fps is one 33 ms frame --
+    // below what the eye reads as movement, so anything driven by it only
+    // flickers. Use `beat` for a decision taken once (change the preset, jump
+    // the palette) and this for anything that moves.
+    float beatPulse;
 } AudioFeatures;
 
 // About a second of windows: the running average a band and a beat are
@@ -58,6 +66,7 @@ typedef struct {
 typedef struct {
     BandHistory history[FEATURES_BANDS];
     float bass, mid, treble;
+    float beatPulse;
     bool wasOverThreshold;
     // The spectrum of the window last measured, kept so a scene can draw it
     // without paying for a second FFT over the same samples.

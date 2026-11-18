@@ -261,6 +261,103 @@ static int should_fall_when_a_band_drops_out(void) {
     return CHECK_RESULT();
 }
 
+// A beat lasts one window, which is one frame: far too short to be seen.
+// The pulse has to still be well up a few frames later and gone before the
+// next beat at any danceable tempo.
+static int should_hold_a_beat_long_enough_to_see(void) {
+    float quiet[N], loud[N];
+    FeatureTracker tracker;
+    FeatureTracker_Init(&tracker);
+    fill_sine(quiet, N, 60.0f, 0.05f);
+    fill_sine(loud, N, 60.0f, 0.90f);
+
+    for (int i = 0; i < FEATURES_HISTORY; i++)
+        FeatureTracker_Update(&tracker, quiet, N, RATE);
+
+    AudioFeatures hit = FeatureTracker_Update(&tracker, loud, N, RATE);
+    CHECK_AND_FAIL(hit.beat);
+    CHECK(hit.beatPulse == 1.0f);
+
+    // Four more windows is about 93 ms, which is three frames at 30 fps.
+    AudioFeatures soonAfter = {0};
+    for (int i = 0; i < 4; i++)
+        soonAfter = FeatureTracker_Update(&tracker, quiet, N, RATE);
+    CHECK(!soonAfter.beat);
+    CHECK(soonAfter.beatPulse > 0.3f);
+    CHECK(soonAfter.beatPulse < 1.0f);
+
+    // Out of the way before the next beat arrives: 180 bpm, about as fast as
+    // music gets danced to, is a beat every 333 ms. Ten more windows puts us
+    // there (14 windows x 23.2 ms).
+    AudioFeatures atTheNextBeat = {0};
+    for (int i = 0; i < 10; i++)
+        atTheNextBeat = FeatureTracker_Update(&tracker, quiet, N, RATE);
+    CHECK(atTheNextBeat.beatPulse < 0.2f);
+
+    // And gone, rather than hanging around at a level that would stack up
+    // under a slow drum.
+    AudioFeatures muchLater = {0};
+    for (int i = 0; i < 30; i++)
+        muchLater = FeatureTracker_Update(&tracker, quiet, N, RATE);
+    CHECK(muchLater.beatPulse < 0.01f);
+    return CHECK_RESULT();
+}
+
+// The pulse and the band release are measured in seconds, so analysing more
+// windows per second must not change how fast they fall. Two trackers fed
+// the same sound over the same span of time, one in windows twice as long,
+// have to agree -- otherwise adding the windows between frames would quietly
+// retune the whole visualiser.
+static int should_decay_at_the_same_rate_whatever_the_window(void) {
+    enum { LONG_N = N * 2 };
+    float shortQuiet[N], shortLoud[N];
+    float longQuiet[LONG_N], longLoud[LONG_N];
+    fill_sine(shortQuiet, N, 60.0f, 0.05f);
+    fill_sine(shortLoud, N, 60.0f, 0.90f);
+    fill_sine(longQuiet, LONG_N, 60.0f, 0.05f);
+    fill_sine(longLoud, LONG_N, 60.0f, 0.90f);
+
+    FeatureTracker shortTracker, longTracker;
+    FeatureTracker_Init(&shortTracker);
+    FeatureTracker_Init(&longTracker);
+
+    for (int i = 0; i < FEATURES_HISTORY; i++) {
+        FeatureTracker_Update(&shortTracker, shortQuiet, N, RATE);
+        FeatureTracker_Update(&longTracker, longQuiet, LONG_N, RATE);
+    }
+
+    AudioFeatures shortHit =
+        FeatureTracker_Update(&shortTracker, shortLoud, N, RATE);
+    AudioFeatures longHit =
+        FeatureTracker_Update(&longTracker, longLoud, LONG_N, RATE);
+    CHECK_AND_FAIL(shortHit.beat && longHit.beat);
+
+    // Eight short windows and four long ones are the same stretch of sound.
+    AudioFeatures shortLater = {0}, longLater = {0};
+    for (int i = 0; i < 8; i++)
+        shortLater = FeatureTracker_Update(&shortTracker, shortQuiet, N, RATE);
+    for (int i = 0; i < 4; i++)
+        longLater =
+            FeatureTracker_Update(&longTracker, longQuiet, LONG_N, RATE);
+
+    CHECK(fabsf(shortLater.beatPulse - longLater.beatPulse) < 0.05f);
+    return CHECK_RESULT();
+}
+
+static int should_not_pulse_without_a_beat(void) {
+    float window[N] = {0};
+    FeatureTracker tracker;
+    FeatureTracker_Init(&tracker);
+
+    for (int i = 0; i < FEATURES_HISTORY; i++) {
+        AudioFeatures features =
+            FeatureTracker_Update(&tracker, window, N, RATE);
+        CHECK_AND_FAIL(features.beatPulse == 0.0f);
+    }
+    CHECK(Features_Idle(0.3f).beatPulse == 0.0f);
+    return CHECK_RESULT();
+}
+
 static int should_keep_bands_inside_the_unit_range(void) {
     float window[N];
     FeatureTracker tracker;
@@ -340,6 +437,9 @@ int main(void) {
     CHECK_RUN(should_react_to_a_hit_immediately);
     CHECK_RUN(should_report_the_same_level_for_loud_and_quiet_music);
     CHECK_RUN(should_fall_when_a_band_drops_out);
+    CHECK_RUN(should_hold_a_beat_long_enough_to_see);
+    CHECK_RUN(should_decay_at_the_same_rate_whatever_the_window);
+    CHECK_RUN(should_not_pulse_without_a_beat);
     CHECK_RUN(should_keep_bands_inside_the_unit_range);
     CHECK_RUN(should_animate_without_music);
     CHECK_RUN(should_keep_the_spectrum_it_measured);

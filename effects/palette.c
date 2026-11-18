@@ -83,6 +83,10 @@ float Palette_TurnFor(const AudioFeatures *audio, float driftPerSecond,
 
     float drift =
         elapsedSeconds > 0.0f ? driftPerSecond * elapsedSeconds : 0.0f;
+    // The edge here, deliberately, where the feedback warp takes the pulse:
+    // this is an INCREMENT added to a hue that keeps whatever it is given, so
+    // a signal that stayed up for a dozen frames would turn the hue a dozen
+    // times over and the colour would simply spin.
     float jump = audio->beat ? BEAT_TURN : 0.0f;
     return (drift + jump) * TURN;
 }

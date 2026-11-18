@@ -33,6 +33,8 @@ static float source_value(SceneSource source, const FrameParams *params) {
         return params->audio.beat ? 1.0f : 0.0f;
     case SCENE_SOURCE_BEAT_STRENGTH:
         return params->audio.beatStrength;
+    case SCENE_SOURCE_BEAT_PULSE:
+        return params->audio.beatPulse;
     }
     assert(!"unknown scene source");
     return 0.0f;
