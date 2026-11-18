@@ -1,10 +1,39 @@
 #include "core/pipeline.h"
+#include "draw/ppm.h"
+#include "effects/registry.h"
 #include "scenes/registry.h"
 #include "tests/check.h"
 
+#include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
-enum { WIDTH = 64, HEIGHT = 48 };
+// Big enough that a preset's shape is recognisable in the dumped image, and
+// small enough that forty frames of ten presets cost nothing.
+enum { WIDTH = 256, HEIGHT = 192 };
+
+// Frames to settle before looking: the feedback loop builds its trail out of
+// the frames before it, so the first frame of a preset is not what it looks
+// like.
+enum { SETTLE_FRAMES = 40 };
+
+// With CHECK_IMAGES_DIR set (make test IMAGES=1), writes each preset's
+// settled frame to <dir>/preset-<name>.ppm, so what they actually look like
+// can be checked by eye rather than only counted.
+static void dump_preset(const Framebuffer *fb, const char *name) {
+    const char *dir = getenv("CHECK_IMAGES_DIR");
+    if (dir == NULL)
+        return;
+
+    char path[256];
+    snprintf(path, sizeof path, "%s/preset-%s.ppm", dir, name);
+    FILE *file = fopen(path, "wb");
+    if (file == NULL)
+        return;
+    if (PPM_Write(fb, file) != 0)
+        fprintf(stderr, "    could not write %s\n", path);
+    fclose(file);
+}
 
 // Every preset has to be something a show can actually run: a named look
 // with a tree and a camera, and knobs inside the ranges the effects document.
@@ -38,7 +67,8 @@ static int should_offer_usable_presets(void) {
     int count = 0;
     const ScenePreset *presets = Scenes_All(&count);
     CHECK_AND_FAIL(presets != NULL);
-    CHECK_AND_FAIL(count >= 5); // the project promised at least five
+    // One per category of the projectM collection this set answers to.
+    CHECK_AND_FAIL(count >= 10);
 
     for (int at = 0; at < count; at++)
         CHECK_AND_FAIL(should_be_a_usable_preset(&presets[at]) == 0);
@@ -64,7 +94,7 @@ static int should_name_every_preset_once(void) {
                    strcmp(presets[at].category, presets[before].category) == 0;
         categories += seen ? 0 : 1;
     }
-    CHECK(categories >= 4);
+    CHECK(categories >= 10);
     return CHECK_RESULT();
 }
 
@@ -117,14 +147,18 @@ static int should_render_every_preset(void) {
 }
 
 // Each preset has to put something on screen with music playing: one that
-// drew nothing would look like a crash to anyone watching.
+// drew nothing would look like a crash to anyone watching. This runs the
+// real effect chain for as long as the feedback loop takes to settle, so the
+// frame it checks is the picture a viewer would get.
 static int should_draw_something_for_every_preset(void) {
-    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, NULL, 0);
+    int effectCount = 0;
+    const Plugin *const *effects = Effects_Default(&effectCount);
+    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, effects, effectCount);
     CHECK_AND_FAIL(pipeline != NULL);
 
     float samples[FEATURES_WINDOW];
     for (int i = 0; i < FEATURES_WINDOW; i++)
-        samples[i] = (float)(i % 32) / 32.0f - 0.5f;
+        samples[i] = 0.6f * sinf(6.2831853f * 220.0f * i / 44100.0f);
 
     FeatureTracker tracker;
     FeatureTracker_Init(&tracker);
@@ -134,14 +168,21 @@ static int should_draw_something_for_every_preset(void) {
     const ScenePreset *presets = Scenes_All(&count);
     int drew = 0;
     for (int at = 0; at < count; at++) {
-        FrameParams params = {
-            .seconds = 1.0f,
-            .audio = {.bass = 0.8f, .mid = 0.5f, .treble = 0.3f}};
-        FrameParams_SetMusic(&params, samples, FEATURES_WINDOW, &tracker);
-        params.visual = presets[at].look.visual;
+        const Framebuffer *frame = NULL;
+        for (int step = 0; step < SETTLE_FRAMES; step++) {
+            FrameParams params = {.seconds = (float)step / 30.0f,
+                                  .audio = {.bass = 0.8f,
+                                            .mid = 0.5f,
+                                            .treble = 0.3f,
+                                            .beat = step % 12 == 0,
+                                            .beatStrength = 1.3f},
+                                  .visual = presets[at].look.visual};
+            FrameParams_SetMusic(&params, samples, FEATURES_WINDOW, &tracker);
+            frame = Pipeline_RenderFrame(pipeline, presets[at].look.root,
+                                         presets[at].look.camera, &params);
+        }
+        CHECK_AND_FAIL(frame != NULL);
 
-        const Framebuffer *frame = Pipeline_RenderFrame(
-            pipeline, presets[at].look.root, presets[at].look.camera, &params);
         const Color *pixels = Framebuffer_Pixels(frame);
         int lit = 0;
         for (int i = 0; i < WIDTH * HEIGHT; i++)
@@ -151,10 +192,68 @@ static int should_draw_something_for_every_preset(void) {
             fprintf(stderr, "    preset \"%s\" drew nothing\n",
                     presets[at].name);
         drew += lit > 0;
+        dump_preset(frame, presets[at].name);
     }
 
     Pipeline_Destroy(pipeline);
     CHECK(drew == count);
+    return CHECK_RESULT();
+}
+
+// Nothing may burn out. An effect inside the feedback loop is applied again
+// to its own output every frame, so anything that brightens compounds: the
+// per-channel tint this program used to have multiplied red by 1.25 a frame
+// and had the whole screen one saturated colour inside a second. Held under
+// a loud steady signal, which is the worst case, no preset should end up
+// with more than a trace of the frame at full white.
+static int should_not_burn_out_under_a_loud_signal(void) {
+    int effectCount = 0;
+    const Plugin *const *effects = Effects_Default(&effectCount);
+    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, effects, effectCount);
+    CHECK_AND_FAIL(pipeline != NULL);
+
+    float samples[FEATURES_WINDOW];
+    for (int i = 0; i < FEATURES_WINDOW; i++)
+        samples[i] = 0.9f * sinf(6.2831853f * 110.0f * i / 44100.0f);
+
+    FeatureTracker tracker;
+    FeatureTracker_Init(&tracker);
+    FeatureTracker_Update(&tracker, samples, FEATURES_WINDOW, 44100);
+
+    int count = 0;
+    const ScenePreset *presets = Scenes_All(&count);
+    for (int at = 0; at < count; at++) {
+        const Framebuffer *frame = NULL;
+        for (int step = 0; step < SETTLE_FRAMES * 2; step++) {
+            FrameParams params = {.seconds = (float)step / 30.0f,
+                                  .audio = {.bass = 1.0f,
+                                            .mid = 0.9f,
+                                            .treble = 0.8f,
+                                            .beat = step % 8 == 0,
+                                            .beatStrength = 1.6f},
+                                  .visual = presets[at].look.visual};
+            FrameParams_SetMusic(&params, samples, FEATURES_WINDOW, &tracker);
+            frame = Pipeline_RenderFrame(pipeline, presets[at].look.root,
+                                         presets[at].look.camera, &params);
+        }
+
+        const Color *pixels = Framebuffer_Pixels(frame);
+        int glaring = 0;
+        for (int i = 0; i < WIDTH * HEIGHT; i++) {
+            Color colour = pixels[i];
+            glaring += (colour & 0xFF) > 0xF0 &&
+                       ((colour >> 8) & 0xFF) > 0xF0 &&
+                       ((colour >> 16) & 0xFF) > 0xF0;
+        }
+
+        int limit = WIDTH * HEIGHT / 50; // two percent of the frame
+        if (glaring > limit)
+            fprintf(stderr, "    preset \"%s\" burns %d of %d pixels out\n",
+                    presets[at].name, glaring, WIDTH * HEIGHT);
+        CHECK_AND_FAIL(glaring <= limit);
+    }
+
+    Pipeline_Destroy(pipeline);
     return CHECK_RESULT();
 }
 
@@ -179,6 +278,7 @@ int main(void) {
     CHECK_RUN(should_hand_out_the_same_table_every_time);
     CHECK_RUN(should_render_every_preset);
     CHECK_RUN(should_draw_something_for_every_preset);
+    CHECK_RUN(should_not_burn_out_under_a_loud_signal);
     CHECK_RUN(should_build_a_preset_around_a_mesh);
     return CHECK_RESULT();
 }
