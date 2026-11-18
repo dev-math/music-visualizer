@@ -22,7 +22,7 @@ static Vector3f dome(float u, float v, const FrameParams *params) {
 
 static const SceneBinding DOME_BINDINGS[] = {
     {SCENE_SOURCE_SECONDS, SCENE_TARGET_ROTATION_Y, 0.18f, 0.0f},
-    {SCENE_SOURCE_BEAT, SCENE_TARGET_SCALE_Y, 0.25f, 1.0f},
+    {SCENE_SOURCE_BEAT_PULSE, SCENE_TARGET_SCALE_Y, 0.25f, 1.0f},
 };
 
 static const SceneNode DOME_ROOT = {.name = "dome",

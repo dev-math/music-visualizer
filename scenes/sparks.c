@@ -131,7 +131,7 @@ static Vector3f rays(float t, float value, const FrameParams *params) {
 }
 
 static const SceneBinding RAY_BINDINGS[] = {
-    {SCENE_SOURCE_BEAT, SCENE_TARGET_SCALE_XYZ, 0.5f, 1.0f},
+    {SCENE_SOURCE_BEAT_PULSE, SCENE_TARGET_SCALE_XYZ, 0.5f, 1.0f},
 };
 
 static const SceneNode RAY_ROOT = {.name = "rays",

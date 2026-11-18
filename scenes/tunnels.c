@@ -70,7 +70,7 @@ static Vector3f star(float t, float value, const FrameParams *params) {
 }
 
 static const SceneBinding NEST_BINDINGS[] = {
-    {SCENE_SOURCE_BEAT, SCENE_TARGET_SCALE_XYZ, 0.30f, 1.0f},
+    {SCENE_SOURCE_BEAT_PULSE, SCENE_TARGET_SCALE_XYZ, 0.30f, 1.0f},
     {SCENE_SOURCE_SECONDS, SCENE_TARGET_ROTATION_Z, -0.15f, 0.0f},
 };
 

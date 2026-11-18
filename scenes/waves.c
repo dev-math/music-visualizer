@@ -95,7 +95,7 @@ static Vector3f sounding_ring(float t, float value, const FrameParams *params) {
 
 static const SceneBinding RING_BINDINGS[] = {
     {SCENE_SOURCE_SECONDS, SCENE_TARGET_ROTATION_Z, 0.25f, 0.0f},
-    {SCENE_SOURCE_BEAT, SCENE_TARGET_SCALE_XYZ, 0.2f, 1.0f},
+    {SCENE_SOURCE_BEAT_PULSE, SCENE_TARGET_SCALE_XYZ, 0.2f, 1.0f},
 };
 
 static const SceneNode RING_ROOT = {.name = "ring",

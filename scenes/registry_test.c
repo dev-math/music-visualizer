@@ -129,7 +129,8 @@ static int should_render_every_preset(void) {
                                     .mid = 0.4f,
                                     .treble = 0.2f,
                                     .beat = true,
-                                    .beatStrength = 1.2f}};
+                                    .beatStrength = 1.2f,
+                                    .beatPulse = 1.0f}};
     FeatureTracker_Update(&tracker, samples, FEATURES_WINDOW, 44100);
     FrameParams_SetMusic(&params, &tracker);
 
@@ -170,13 +171,15 @@ static int should_draw_something_for_every_preset(void) {
     for (int at = 0; at < count; at++) {
         const Framebuffer *frame = NULL;
         for (int step = 0; step < SETTLE_FRAMES; step++) {
-            FrameParams params = {.seconds = (float)step / 30.0f,
-                                  .audio = {.bass = 0.8f,
-                                            .mid = 0.5f,
-                                            .treble = 0.3f,
-                                            .beat = step % 12 == 0,
-                                            .beatStrength = 1.3f},
-                                  .visual = presets[at].look.visual};
+            FrameParams params = {
+                .seconds = (float)step / 30.0f,
+                .audio = {.bass = 0.8f,
+                          .mid = 0.5f,
+                          .treble = 0.3f,
+                          .beat = step % 12 == 0,
+                          .beatStrength = 1.3f,
+                          .beatPulse = step % 12 == 0 ? 1.0f : 0.0f},
+                .visual = presets[at].look.visual};
             FrameParams_SetMusic(&params, &tracker);
             frame = Pipeline_RenderFrame(pipeline, presets[at].look.root,
                                          presets[at].look.camera, &params);
@@ -225,13 +228,15 @@ static int should_not_burn_out_under_a_loud_signal(void) {
     for (int at = 0; at < count; at++) {
         const Framebuffer *frame = NULL;
         for (int step = 0; step < SETTLE_FRAMES * 2; step++) {
-            FrameParams params = {.seconds = (float)step / 30.0f,
-                                  .audio = {.bass = 1.0f,
-                                            .mid = 0.9f,
-                                            .treble = 0.8f,
-                                            .beat = step % 8 == 0,
-                                            .beatStrength = 1.6f},
-                                  .visual = presets[at].look.visual};
+            FrameParams params = {
+                .seconds = (float)step / 30.0f,
+                .audio = {.bass = 1.0f,
+                          .mid = 0.9f,
+                          .treble = 0.8f,
+                          .beat = step % 8 == 0,
+                          .beatStrength = 1.6f,
+                          .beatPulse = step % 8 == 0 ? 1.0f : 0.0f},
+                .visual = presets[at].look.visual};
             FrameParams_SetMusic(&params, &tracker);
             frame = Pipeline_RenderFrame(pipeline, presets[at].look.root,
                                          presets[at].look.camera, &params);

@@ -34,13 +34,13 @@ const ScenePreset *Scenes_All(int *outCount) {
 // others do not is a model to put in it.
 static const SceneBinding MESH_BINDINGS[] = {
     {SCENE_SOURCE_BASS, SCENE_TARGET_SCALE_XYZ, 0.5f, 0.9f},
-    {SCENE_SOURCE_BEAT, SCENE_TARGET_POSITION_Y, 0.25f, 0.0f},
+    {SCENE_SOURCE_BEAT_PULSE, SCENE_TARGET_POSITION_Y, 0.25f, 0.0f},
     {SCENE_SOURCE_SECONDS, SCENE_TARGET_ROTATION_Y, 0.6f, 0.0f},
 };
 
 static const SceneCameraBinding MESH_CAMERA_BINDINGS[] = {
     {SCENE_SOURCE_BASS, SCENE_CAMERA_DISTANCE, 1.5f, 5.5f},
-    {SCENE_SOURCE_BEAT, SCENE_CAMERA_FIELD_OF_VIEW, 0.15f, 1.0f},
+    {SCENE_SOURCE_BEAT_PULSE, SCENE_CAMERA_FIELD_OF_VIEW, 0.15f, 1.0f},
 };
 
 static const SceneCamera MESH_CAMERA = {.distance = 5.5f,
@@ -55,11 +55,16 @@ const ScenePreset *Scenes_Mesh(const Model *model) {
     static SceneNode root;
     static ScenePreset preset;
 
+    // One base colour, lit by the scene, where this used to be a different
+    // palette entry per face. The colour movement that palette gave is not
+    // lost: the hue of the whole frame is turned by the palette effect on
+    // every beat, which is Milkdrop's way of doing it.
     root = (SceneNode){.name = "mesh",
                        .kind = SCENE_NODE_MODEL,
                        .rest = SCENE_POSE_REST,
                        .bindings = MESH_BINDINGS,
                        .bindingCount = 3,
+                       .color = 0x3BA7FF,
                        .model = model};
     preset = (ScenePreset){.name = "mesh",
                            .category = "Geometric",
