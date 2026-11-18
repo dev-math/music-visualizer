@@ -52,6 +52,11 @@ INFERNO := mise exec cargo:inferno -- inferno-flamegraph
 # Personal additions (mounts, env, lifecycle commands) merged into the
 # project config; lives outside the repo and is optional.
 DEVCONTAINER_PERSONAL ?= $(HOME)/.config/devcontainer/personal.json
+# The same, for this checkout only: additions that belong to this project on
+# this machine rather than to you everywhere, such as joining the network mpd
+# listens on. Gitignored with the rest of .devcontainer/local/, and merged
+# last, so it wins over the personal file where they disagree.
+DEVCONTAINER_EXTRA ?= .devcontainer/local/extra.json
 DEVCONTAINER_LOCAL := .devcontainer/local/devcontainer.json
 DEVCONTAINER_ARGS = --workspace-folder . --override-config $(DEVCONTAINER_LOCAL) --docker-path podman
 
@@ -190,18 +195,22 @@ dev-down:
 	@ids=$$(podman ps -q --filter "label=devcontainer.local_folder=$(CURDIR)"); \
 	if [ -n "$$ids" ]; then podman stop $$ids; fi
 
-# Regenerated on every use so edits to (or removal of) the personal file apply.
+# Regenerated on every use so edits to (or removal of) either overlay apply.
 # Passed as --override-config: the CLI requires the name devcontainer.json and
 # keeps resolving relative paths (../Containerfile) from .devcontainer/.
+# An overlay that is not there becomes /dev/null, which jq slurps as nothing
+# and the merge leaves the config alone -- so both are genuinely optional.
 $(DEVCONTAINER_LOCAL): FORCE
 	@mkdir -p $(@D)
-	@if [ -f "$(DEVCONTAINER_PERSONAL)" ]; then \
-		$(JQ) --slurpfile personal "$(DEVCONTAINER_PERSONAL)" \
-			-f scripts/merge-devcontainer.jq .devcontainer/devcontainer.json > $@.tmp \
-		&& mv $@.tmp $@; \
-	else \
-		echo "note: no personal devcontainer config at $(DEVCONTAINER_PERSONAL); using project config only" >&2; \
-		cp .devcontainer/devcontainer.json $@; \
-	fi
+	@personal="$(DEVCONTAINER_PERSONAL)"; \
+	if [ ! -f "$$personal" ]; then \
+		echo "note: no personal devcontainer config at $$personal; using project config only" >&2; \
+		personal=/dev/null; \
+	fi; \
+	extra="$(DEVCONTAINER_EXTRA)"; \
+	[ -f "$$extra" ] || extra=/dev/null; \
+	$(JQ) --slurpfile personal "$$personal" --slurpfile extra "$$extra" \
+		-f scripts/merge-devcontainer.jq .devcontainer/devcontainer.json > $@.tmp \
+	&& mv $@.tmp $@
 
 FORCE:

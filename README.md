@@ -45,7 +45,16 @@ still shows the right cover over the idle animation.
 Two runtime notes for the dev container: following mpd needs `--network=host`, since mpd
 listens on `127.0.0.1` and a container's loopback is its own, and the music library has to be
 bind-mounted at the path `--library` names if the audio is to be analysed — the cover art needs
-no such mount. Both belong in your personal devcontainer config, not in this repo. Rendering needs the `ffmpeg` binary, which lives in the `dev`
+no such mount. Neither belongs in this repo. Put what applies to you everywhere in your personal
+devcontainer config, and what applies only to this checkout in `.devcontainer/local/extra.json`
+(gitignored, same shape, merged last so it wins):
+
+```json
+{ "runArgs": ["--network=host"] }
+```
+
+Then `make dev-rebuild` — podman will not add a network to a running container in `pasta` mode,
+so it has to be there when the container is created. Rendering needs the `ffmpeg` binary, which lives in the `dev`
 image — after pulling a change that adds it, `make dev-rebuild` once.
 
 ## How to run
