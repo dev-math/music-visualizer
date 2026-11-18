@@ -36,6 +36,18 @@ Image *Image_Create(int width, int height) {
     return image;
 }
 
+Image *Image_FromPixels(const Color *pixels, int width, int height) {
+    assert(pixels != NULL);
+
+    Image *image = Image_Create(width, height);
+    if (image == NULL)
+        return NULL;
+
+    for (int i = 0; i < width * height; i++)
+        image->pixels[i] = pixels[i];
+    return image;
+}
+
 void Image_Destroy(Image *image) {
     if (image == NULL)
         return;

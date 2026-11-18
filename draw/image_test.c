@@ -44,6 +44,30 @@ static int should_refuse_an_impossible_size(const BadSizeCase *tc) {
 
 // Destroying nothing is allowed, so a failed decode can clean up without
 // first working out how far it got.
+// The pixels are copied, not adopted: the decoder that produced them frees
+// its own allocation, and an image that sometimes owns its memory and
+// sometimes does not cannot be freed correctly.
+static int should_copy_the_pixels_it_is_given(void) {
+    Color source[WIDTH * HEIGHT];
+    for (int i = 0; i < WIDTH * HEIGHT; i++)
+        source[i] = (Color)(i * 0x010101u);
+
+    Image *image = Image_FromPixels(source, WIDTH, HEIGHT);
+    CHECK_AND_FAIL(image != NULL);
+    CHECK(Image_Width(image) == WIDTH);
+    CHECK(Image_Height(image) == HEIGHT);
+    CHECK(Image_Pixels(image) != source);
+    for (int i = 0; i < WIDTH * HEIGHT; i++)
+        CHECK_AND_FAIL(Image_Pixels(image)[i] == source[i]);
+
+    // Changing the source afterwards must not reach into the image.
+    source[0] = WHITE;
+    CHECK(Image_Pixels(image)[0] != WHITE);
+
+    Image_Destroy(image);
+    return CHECK_RESULT();
+}
+
 static int should_destroy_nothing_quietly(void) {
     Image_Destroy(NULL);
     return CHECK_RESULT();
@@ -153,6 +177,7 @@ int main(void) {
     };
     CHECK_EACH_CASE(bad_sizes, should_refuse_an_impossible_size);
 
+    CHECK_RUN(should_copy_the_pixels_it_is_given);
     CHECK_RUN(should_destroy_nothing_quietly);
     CHECK_RUN(should_sample_a_pixel_centre_exactly);
     CHECK_RUN(should_blend_between_two_pixels);

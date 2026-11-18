@@ -19,6 +19,12 @@ typedef struct Image Image;
 Image *Image_Create(int width, int height);
 void Image_Destroy(Image *image);
 
+// An image holding a copy of someone else's pixels, row-major, width * height
+// of them. Copied rather than taken over, because the pixels a decoder hands
+// back are its own allocation on its own terms, and an image that sometimes
+// owns its memory and sometimes borrows it is one nobody can free correctly.
+Image *Image_FromPixels(const Color *pixels, int width, int height);
+
 int Image_Width(const Image *image);
 int Image_Height(const Image *image);
 
