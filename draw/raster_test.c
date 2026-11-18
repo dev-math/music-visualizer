@@ -469,6 +469,97 @@ static int should_abort_depth_triangle_outside(const triangleTestCases *tc) {
     return CHECK_RESULT();
 }
 
+// Clipped drawing, for the things that are meant to leave the frame: a
+// waveform wider than the screen, a spark drifting off the edge. The
+// uncompromising Draw_Line asserts on those, which is right for geometry
+// that should have been clipped earlier and wrong for these.
+typedef struct {
+    const char *name;
+    Pixel from;
+    Pixel to;
+    int expectedCount; // pixels of RED left in the frame
+} clippedLineTestCases;
+
+static int should_clip_a_line_to_the_frame(const clippedLineTestCases *tc) {
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    Draw_LineClipped(fb, tc->from, tc->to, RED, DRAW_REPLACE);
+    CHECK(count_pixels_with_color(fb, RED) == tc->expectedCount);
+
+    dump_image(fb);
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// Inside the frame it has to be the same line as the unclipped one, or the
+// waveform would wobble as it crossed the border.
+static int should_draw_the_same_pixels_as_an_unclipped_line(void) {
+    Framebuffer *clipped = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *plain = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(clipped != NULL && plain != NULL);
+
+    Pixel from = {1, 2};
+    Pixel to = {13, 9};
+    Draw_LineClipped(clipped, from, to, RED, DRAW_REPLACE);
+    Draw_Line(plain, from, to, RED);
+
+    for (int y = 0; y < TEST_HEIGHT; y++)
+        for (int x = 0; x < TEST_WIDTH; x++)
+            CHECK_AND_FAIL(pixel_at(clipped, x, y) == pixel_at(plain, x, y));
+
+    Framebuffer_Destroy(clipped);
+    Framebuffer_Destroy(plain);
+    return CHECK_RESULT();
+}
+
+static int should_add_light_along_a_clipped_line(void) {
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    Pixel from = {0, 5};
+    Pixel to = {TEST_WIDTH - 1, 5};
+    Draw_LineClipped(fb, from, to, 0x404040, DRAW_ADD);
+    Draw_LineClipped(fb, from, to, 0x404040, DRAW_ADD);
+
+    CHECK(count_pixels_with_color(fb, 0x808080) == TEST_WIDTH);
+    dump_image(fb);
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+typedef struct {
+    const char *name;
+    Pixel centre;
+    int size;
+    int expectedCount;
+} dotTestCases;
+
+static int should_draw_a_dot(const dotTestCases *tc) {
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    Draw_Dot(fb, tc->centre, tc->size, RED, DRAW_REPLACE);
+    CHECK(count_pixels_with_color(fb, RED) == tc->expectedCount);
+
+    dump_image(fb);
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// A dot of one pixel is one pixel, at the place it was asked for.
+static int should_put_a_single_dot_where_it_was_asked(void) {
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    Draw_Dot(fb, (Pixel){7, 4}, 1, RED, DRAW_REPLACE);
+    CHECK(pixel_at(fb, 7, 4) == RED);
+    CHECK(count_pixels_with_color(fb, RED) == 1);
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
 int main(void) {
     static const exactLineTestCases exact_cases[] = {
         {"horizontal left to right",
@@ -691,6 +782,36 @@ int main(void) {
     CHECK_EACH_CASE(triangle_outside_cases,
                     should_abort_depth_triangle_outside);
     CHECK_RUN(should_interpolate_depth_across_the_triangle);
+
+    static const clippedLineTestCases clipped_lines[] = {
+        {"wholly inside", {1, 1}, {5, 1}, 5},
+        {"off the left edge", {-10, 5}, {5, 5}, 6},
+        {"off the right edge", {10, 5}, {TEST_WIDTH + 10, 5}, TEST_WIDTH - 10},
+        {"off the top", {3, -4}, {3, 2}, 3},
+        {"off the bottom", {3, 9}, {3, TEST_HEIGHT + 4}, TEST_HEIGHT - 9},
+        {"through the whole frame", {-5, 5}, {TEST_WIDTH + 5, 5}, TEST_WIDTH},
+        {"entirely off the left", {-9, 5}, {-2, 5}, 0},
+        {"entirely above", {4, -7}, {9, -1}, 0},
+        {"entirely to the right", {TEST_WIDTH + 1, 2}, {TEST_WIDTH + 9, 7}, 0},
+        {"a single pixel outside", {-1, -1}, {-1, -1}, 0},
+    };
+    CHECK_EACH_CASE(clipped_lines, should_clip_a_line_to_the_frame);
+    CHECK_RUN(should_draw_the_same_pixels_as_an_unclipped_line);
+    CHECK_RUN(should_add_light_along_a_clipped_line);
+
+    static const dotTestCases dots[] = {
+        {"one pixel", {7, 4}, 1, 1},
+        {"two across", {7, 4}, 2, 4},
+        {"three across", {7, 4}, 3, 9},
+        {"clipped at the top left corner", {0, 0}, 3, 4},
+        {"clipped at the bottom right corner",
+         {TEST_WIDTH - 1, TEST_HEIGHT - 1},
+         3,
+         4},
+        {"entirely outside", {-5, -5}, 2, 0},
+    };
+    CHECK_EACH_CASE(dots, should_draw_a_dot);
+    CHECK_RUN(should_put_a_single_dot_where_it_was_asked);
 
     return CHECK_RESULT();
 }

@@ -10,6 +10,14 @@ typedef struct {
     float depth;
 } Vertex;
 
+// Whether a draw replaces the pixel it lands on or adds light into it.
+// Adding is Milkdrop's additive mode: overlapping sparks and waveforms grow
+// brighter and saturate to white instead of the last one simply winning.
+typedef enum {
+    DRAW_REPLACE,
+    DRAW_ADD,
+} DrawBlend;
+
 // Both endpoints must be inside fb (0 <= x < width, 0 <= y < height); an
 // endpoint outside is a caller bug and asserts. Off-screen geometry has to be
 // clipped before it gets here.
@@ -28,5 +36,19 @@ void Draw_FilledTriangle(Framebuffer *fb, Pixel p0, Pixel p1, Pixel p2,
 // caller bug and assert.
 void Draw_FilledTriangleDepth(Framebuffer *fb, Vertex v0, Vertex v1, Vertex v2,
                               Color color);
+
+// The same line, but clipped to fb instead of asserting on an endpoint
+// outside it, and drawn with the given blend. Leaving the frame is normal
+// for the things this is for -- a waveform wider than the screen, a spark
+// drifting off the edge -- and inside the frame it draws exactly the pixels
+// Draw_Line would. A line entirely outside draws nothing.
+void Draw_LineClipped(Framebuffer *fb, Pixel p0, Pixel p1, Color color,
+                      DrawBlend blend);
+
+// A square dot `size` pixels across (>= 1), clipped to fb. A dot of 1 is
+// the single pixel at `centre`; a bigger one grows right and down from it,
+// which is how Milkdrop's thick dots sit on their point.
+void Draw_Dot(Framebuffer *fb, Pixel centre, int size, Color color,
+              DrawBlend blend);
 
 #endif

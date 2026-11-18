@@ -79,6 +79,26 @@ void Framebuffer_PutPixel(Framebuffer *fb, Pixel p, Color color) {
     fb->pixels[p.y * fb->width + p.x] = color;
 }
 
+// Each channel on its own, clamped at full brightness: overlapping light
+// adds up and saturates to white instead of wrapping round to dark.
+static Color add_saturating(Color under, Color light) {
+    Color sum = 0;
+    for (int shift = 0; shift <= 16; shift += 8) {
+        int channel =
+            (int)((under >> shift) & 0xFF) + (int)((light >> shift) & 0xFF);
+        sum |= (Color)(channel < 0xFF ? channel : 0xFF) << shift;
+    }
+    return sum;
+}
+
+void Framebuffer_AddPixel(Framebuffer *fb, Pixel p, Color color) {
+    assert(fb != NULL && fb->pixels != NULL);
+    assert(p.x >= 0 && p.y >= 0 && p.x < fb->width && p.y < fb->height);
+
+    int index = p.y * fb->width + p.x;
+    fb->pixels[index] = add_saturating(fb->pixels[index], color);
+}
+
 void Framebuffer_Clear(Framebuffer *fb, Color color) {
     assert(fb != NULL && fb->pixels != NULL && fb->depth != NULL);
     for (int index = 0; index < fb->width * fb->height; index++) {

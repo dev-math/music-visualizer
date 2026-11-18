@@ -22,6 +22,14 @@ Framebuffer *Framebuffer_Create(int width, int height);
 void Framebuffer_Destroy(Framebuffer *fb);
 void Framebuffer_PutPixel(Framebuffer *fb, Pixel p, Color color);
 
+// Adds color into the pixel that is already there, each channel on its own
+// and clamped at full brightness. This is Milkdrop's additive drawing: two
+// overlapping sparks make one brighter spark instead of the later one simply
+// replacing the earlier. The depth buffer is neither read nor written --
+// light adds up whatever is in front of it -- so a solid surface drawn
+// afterwards still covers it. Out-of-bounds p is a caller bug and asserts.
+void Framebuffer_AddPixel(Framebuffer *fb, Pixel p, Color color);
+
 // Resets every pixel to color and every depth to INFINITY: call it once per
 // frame before drawing.
 void Framebuffer_Clear(Framebuffer *fb, Color color);

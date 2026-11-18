@@ -230,6 +230,67 @@ static int should_expose_the_pixels_for_writing(void) {
     return CHECK_RESULT();
 }
 
+// Additive drawing is how overlapping light behaves: two half-bright sparks
+// on the same pixel are one bright spark, and nothing ever wraps around to
+// dark. Each channel is clamped on its own, so a red spark over a blue one
+// gives magenta rather than one of the two winning.
+typedef struct {
+    const char *name;
+    Color under;
+    Color added;
+    Color expected;
+} additiveCase;
+
+static int should_add_light_into_a_pixel(const additiveCase *c) {
+    Framebuffer *fb = Framebuffer_Create(4, 3);
+    CHECK_AND_FAIL(fb != NULL);
+
+    Pixel at = {2, 1};
+    Framebuffer_PutPixel(fb, at, c->under);
+    Framebuffer_AddPixel(fb, at, c->added);
+
+    CHECK(Framebuffer_Pixels(fb)[1 * 4 + 2] == c->expected);
+    // Its neighbours are untouched.
+    CHECK(Framebuffer_Pixels(fb)[1 * 4 + 1] == BLACK);
+    CHECK(Framebuffer_Pixels(fb)[1 * 4 + 3] == BLACK);
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// Light does not care what is in front of it, and it leaves no depth behind
+// for the next triangle to be hidden by.
+static int should_ignore_depth_when_adding_light(void) {
+    Framebuffer *fb = Framebuffer_Create(4, 3);
+    CHECK_AND_FAIL(fb != NULL);
+
+    Pixel at = {0, 0};
+    CHECK(Framebuffer_PutPixelDepth(fb, at, 1.0f, 0x202020));
+    Framebuffer_AddPixel(fb, at, 0x202020);
+    CHECK(Framebuffer_Pixels(fb)[0] == 0x404040);
+
+    // Still 1.0 in the depth buffer: a nearer pixel wins, a farther one does
+    // not, exactly as before the light was added.
+    CHECK(!Framebuffer_PutPixelDepth(fb, at, 2.0f, RED));
+    CHECK(Framebuffer_PutPixelDepth(fb, at, 0.5f, RED));
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+static int should_abort_adding_outside_the_frame(void) {
+    Framebuffer *fb = Framebuffer_Create(4, 3);
+    CHECK_AND_FAIL(fb != NULL);
+
+    CHECK_ABORTS(Framebuffer_AddPixel(fb, (Pixel){-1, 0}, RED));
+    CHECK_ABORTS(Framebuffer_AddPixel(fb, (Pixel){0, -1}, RED));
+    CHECK_ABORTS(Framebuffer_AddPixel(fb, (Pixel){4, 0}, RED));
+    CHECK_ABORTS(Framebuffer_AddPixel(fb, (Pixel){0, 3}, RED));
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
 int main(void) {
     static const sizesTestCases invalid_sizes[] = {
         {"zero width", 0, 768},
@@ -250,6 +311,18 @@ int main(void) {
         {"single column", 1, 480},
     };
     CHECK_EACH_CASE(valid_sizes, should_create_black_framebuffer);
+
+    static const additiveCase additives[] = {
+        {"two half greys make one full grey", 0x404040, 0x404040, 0x808080},
+        {"onto black is just the light", 0x000000, 0x123456, 0x123456},
+        {"white stays white instead of wrapping", 0xFFFFFF, 0xFFFFFF, 0xFFFFFF},
+        {"each channel clamps on its own", 0xFF0000, 0x01FF01, 0xFFFF01},
+        {"red over blue is magenta", 0x0000FF, 0xFF0000, 0xFF00FF},
+        {"adding nothing changes nothing", 0x336699, 0x000000, 0x336699},
+    };
+    CHECK_EACH_CASE(additives, should_add_light_into_a_pixel);
+    CHECK_RUN(should_ignore_depth_when_adding_light);
+    CHECK_RUN(should_abort_adding_outside_the_frame);
 
     static const putPixelTestCases paint_pixels_cases[] = {
         {"should paint the pixel 0 0 as red", 0, 0, 0xFF0000},
