@@ -157,11 +157,47 @@ static int should_draw_a_surface_node(void) {
     Scene_Render(fb, &node, identity_view(), &params);
 
     // Half the clip space across and down, so about a quarter of the frame.
-    int painted = count_pixels(fb, RED);
+    // Counted as "not black", because alternate facets are drawn dimmer.
+    int painted = WIDTH * HEIGHT - count_pixels(fb, BLACK);
     int expected = WIDTH * HEIGHT / 4;
     CHECK(painted > expected * 3 / 4);
     CHECK(painted < expected * 5 / 4);
 
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// A surface of one flat colour has no shape to it; every other cell is
+// dimmed so the facets are visible. Both shades must be there, and both must
+// be the node's colour rather than some other hue.
+static int should_shade_alternate_facets(void) {
+    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    SceneNode node = {.name = "quad",
+                      .kind = SCENE_NODE_SURFACE,
+                      .rest = SCENE_POSE_REST,
+                      .surface = flat_quad,
+                      .surfaceColumns = 4,
+                      .surfaceRows = 4,
+                      .color = RED};
+    FrameParams params = {0};
+
+    Framebuffer_Clear(fb, BLACK);
+    Scene_Render(fb, &node, identity_view(), &params);
+
+    int full = count_pixels(fb, RED);
+    int dimmed = 0;
+    const Color *pixels = Framebuffer_Pixels(fb);
+    for (int i = 0; i < WIDTH * HEIGHT; i++) {
+        Color colour = pixels[i];
+        // Still pure red, just less of it: dimming must not tint.
+        dimmed += colour != BLACK && colour != RED &&
+                  (colour & 0x00FFFF) == 0 && (colour >> 16) < 0xFF;
+    }
+
+    CHECK(full > 0);
+    CHECK(dimmed > 0);
     Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
@@ -609,6 +645,7 @@ int main(void) {
     CHECK_RUN(should_let_the_music_reshape_a_surface);
     CHECK_RUN(should_abort_on_a_malformed_node);
     CHECK_EACH_CASE(cameras, should_bind_the_camera);
+    CHECK_RUN(should_shade_alternate_facets);
     CHECK_RUN(should_hand_the_scene_the_music_it_measured);
     CHECK_RUN(should_draw_a_waveform_across_the_frame);
     CHECK_RUN(should_draw_nothing_without_music);

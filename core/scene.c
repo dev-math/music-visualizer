@@ -155,6 +155,22 @@ static void draw_model_node(Framebuffer *fb, const SceneNode *node,
     }
 }
 
+// Neighbouring facets of a surface share one colour, so a deformed sheet
+// reads as a silhouette with nothing inside it. Dimming every other cell
+// gives the geometry edges to catch the eye, which is as much shading as a
+// program with no lighting model can offer.
+static Color shaded(Color color, bool darker) {
+    if (!darker)
+        return color;
+
+    Color dimmed = 0;
+    for (int shift = 0; shift <= 16; shift += 8) {
+        unsigned channel = ((color >> shift) & 0xFFu) * 5u / 8u;
+        dimmed |= (Color)channel << shift;
+    }
+    return dimmed;
+}
+
 // The grid is walked cell by cell, each cell split into two triangles. The
 // function is evaluated per corner, so neighbouring cells agree on the
 // corners they share and the surface has no seams.
@@ -175,10 +191,11 @@ static void draw_surface_node(Framebuffer *fb, const SceneNode *node,
             Vector3f corner11 = node->surface(u1, v1, params);
             Vector3f corner01 = node->surface(u0, v1, params);
 
-            draw_triangle(fb, transform, corner00, corner10, corner11,
-                          node->color, params->wireframe);
-            draw_triangle(fb, transform, corner00, corner11, corner01,
-                          node->color, params->wireframe);
+            Color facet = shaded(node->color, (column + row) % 2 == 1);
+            draw_triangle(fb, transform, corner00, corner10, corner11, facet,
+                          params->wireframe);
+            draw_triangle(fb, transform, corner00, corner11, corner01, facet,
+                          params->wireframe);
         }
     }
 }
