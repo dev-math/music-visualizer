@@ -55,18 +55,38 @@ bool Follow_ResolvePath(const char *library, const char *file, char *out,
     return true;
 }
 
-// A song we have not seen before has to be decoded, because MPD gives us its
-// name and not its samples. The name is recorded even when decoding fails --
-// a radio stream is not going to start working, and retrying it four times a
-// second would be worse than idling.
-// The cover art of a track, as an image of our own, or NULL when the file
-// carries none. The decoder deals in raw pixels because platform/ must not
-// know about draw/, so the wrapping happens here -- the same four lines as
-// in main.c, which is cheaper than a module holding one function.
-static Image *load_cover(const char *filepath) {
+static void forget_connection(Follow *follow) {
+    Mpd_Close(follow->mpd);
+    follow->mpd = NULL;
+    follow->status = (MpdStatus){0};
+}
+
+// The cover art of the song MPD is playing, as an image of our own. MPD reads
+// the picture out of the file itself and hands over its bytes, so this needs
+// no access to the library at all -- which is the point: the cover works for
+// music whose files this program cannot reach.
+//
+// NULL covers every way that can come to nothing: the song has no picture
+// (much the commonest), MPD is too old to know the command, or the bytes do
+// not decode. Only a connection that broke matters beyond this song, and
+// `outBroken` is how it is reported -- closing the socket here would clear
+// the status the caller is still reading the song's name out of.
+//
+// The decoder deals in raw pixels because platform/ must not know about
+// draw/, so the wrapping into an Image happens here.
+static Image *load_cover(Mpd *mpd, const char *uri, bool *outBroken) {
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    MpdPicture answer = Mpd_ReadPicture(mpd, uri, &bytes, &size);
+    *outBroken = answer == MPD_PICTURE_BROKEN;
+    if (answer != MPD_PICTURE_READ)
+        return NULL;
+
     uint32_t *pixels = NULL;
     int width = 0, height = 0;
-    if (!Decoder_LoadCover(filepath, &pixels, &width, &height))
+    bool decoded = Decoder_DecodeCover(bytes, size, &pixels, &width, &height);
+    free(bytes);
+    if (!decoded)
         return NULL;
 
     Image *cover = Image_FromPixels(pixels, width, height);
@@ -74,36 +94,40 @@ static Image *load_cover(const char *filepath) {
     return cover;
 }
 
-static void load_current_song(Follow *follow) {
+// A song we have not seen before has to be decoded, because MPD gives us its
+// name and not its samples. The name is recorded even when decoding fails --
+// a radio stream is not going to start working, and retrying it four times a
+// second would be worse than idling. False means the connection broke while
+// the cover was being read and the caller should drop it; this song keeps
+// whatever it got, rather than being decoded again on the next poll.
+static bool load_current_song(Follow *follow) {
     if (strcmp(follow->status.file, follow->loaded) == 0)
-        return;
+        return true;
 
     AudioTrack_Destroy(&follow->track);
     follow->track = (AudioTrack){0};
     // The cover goes with the track it came from. Freeing it here, before
-    // the next one is decoded, is what stops the song that just ended
+    // the next one is fetched, is what stops the song that just ended
     // leaving its picture on screen over the song that just started.
     Image_Destroy(follow->cover);
     follow->cover = NULL;
     FeatureTracker_Init(&follow->tracker);
     snprintf(follow->loaded, sizeof follow->loaded, "%s", follow->status.file);
     if (follow->status.file[0] == '\0')
-        return;
+        return true;
+
+    // Asked for before the audio and regardless of it: the picture does not
+    // come from the file, so a song this program cannot decode still wears
+    // the right cover over the idle animation.
+    bool broken = false;
+    follow->cover = load_cover(follow->mpd, follow->status.file, &broken);
 
     char path[MPD_PATH_MAX * 2];
-    if (!Follow_ResolvePath(follow->library, follow->status.file, path,
-                            sizeof path))
-        return;
-    if (Decoder_LoadTrack(path, &follow->track)) {
-        follow->cover = load_cover(path);
+    if (Follow_ResolvePath(follow->library, follow->status.file, path,
+                           sizeof path) &&
+        Decoder_LoadTrack(path, &follow->track))
         fprintf(stderr, "following %s\n", follow->status.file);
-    }
-}
-
-static void forget_connection(Follow *follow) {
-    Mpd_Close(follow->mpd);
-    follow->mpd = NULL;
-    follow->status = (MpdStatus){0};
+    return !broken;
 }
 
 static void poll_mpd(Follow *follow, double now) {
@@ -112,12 +136,12 @@ static void poll_mpd(Follow *follow, double now) {
 
     bool answered =
         follow->mpd != NULL && Mpd_Poll(follow->mpd, &follow->status);
+    if (answered) {
+        follow->statusAt = now;
+        answered = load_current_song(follow);
+    }
     if (!answered)
         forget_connection(follow);
-    else {
-        follow->statusAt = now;
-        load_current_song(follow);
-    }
 
     follow->nextPollAt =
         now + (follow->mpd != NULL ? POLL_SECONDS : RETRY_SECONDS);
@@ -133,6 +157,11 @@ static double cursor_seconds(const Follow *follow, double now) {
 }
 
 static void measure(Follow *follow, double now, FrameParams *outParams) {
+    // Handed over before anything is measured, and so whatever the sound is
+    // doing: the cover came from MPD rather than from the song file, so a
+    // track that could not be decoded still has its picture.
+    outParams->cover = follow->cover;
+
     if (follow->status.state == MPD_STOPPED || follow->track.sampleCount == 0) {
         outParams->audio = Features_Idle(outParams->seconds);
         return;
@@ -148,7 +177,6 @@ static void measure(Follow *follow, double now, FrameParams *outParams) {
         &follow->tracker, follow->track.samples, follow->track.sampleCount,
         (int)at, follow->track.sampleRate);
     FrameParams_SetMusic(outParams, &follow->tracker);
-    outParams->cover = follow->cover;
 }
 
 static bool follow_next(void *state, FrameParams *outParams) {
