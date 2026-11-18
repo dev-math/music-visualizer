@@ -17,11 +17,11 @@ static bool render_next(void *state, FrameParams *outParams) {
     if (at + FEATURES_WINDOW > source->track->sampleCount)
         return false;
 
-    const float *window = source->track->samples + at;
     outParams->seconds = (float)source->frame / SHOW_FPS;
-    outParams->audio = FeatureTracker_Update(
-        &source->tracker, window, FEATURES_WINDOW, source->track->sampleRate);
-    FrameParams_SetMusic(outParams, window, FEATURES_WINDOW, &source->tracker);
+    outParams->audio = FeatureTracker_Advance(
+        &source->tracker, source->track->samples, source->track->sampleCount,
+        at, source->track->sampleRate);
+    FrameParams_SetMusic(outParams, &source->tracker);
     source->frame++;
     return true;
 }

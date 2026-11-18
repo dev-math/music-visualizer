@@ -72,6 +72,13 @@ typedef struct {
     // without paying for a second FFT over the same samples.
     float spectrum[FEATURES_WINDOW / 2];
     int spectrumBins;
+    // And the samples it was measured from, copied rather than borrowed: a
+    // scene draws them a stage later, by which time the caller's buffer may
+    // be a different track's.
+    float window[FEATURES_WINDOW];
+    int windowSamples;
+    // How far into the track Advance has analysed, in samples.
+    int analysedTo;
 } FeatureTracker;
 
 void FeatureTracker_Init(FeatureTracker *tracker);
@@ -81,6 +88,33 @@ void FeatureTracker_Init(FeatureTracker *tracker);
 AudioFeatures FeatureTracker_Update(FeatureTracker *tracker,
                                     const float *window, int count,
                                     int sampleRate);
+
+// Analyses every window between where this tracker last got to and the
+// sample the music has now reached, and returns what the music is doing
+// there. This is the entry point an app should use once a frame.
+//
+// Update on its own leaves gaps. A frame at 30 fps is 1470 samples while a
+// window is 1024, so measuring one window a frame never looks at a third of
+// the track -- and a kick that lands in a gap produces no beat at all.
+// Stepping window by window means every sample is accounted for, and the
+// history finally covers the second of music its size assumes.
+//
+// `upTo` is the playback cursor in samples. A cursor that has jumped a long
+// way (a seek, a new track, a stall) does NOT replay everything in between:
+// the tracker skips to the last few windows, because catching up through
+// thousands of FFTs would stall the frame it was meant to serve. Going
+// backwards simply restarts from there. Returns the state after the last
+// window analysed, with `beat` true if a beat landed in ANY of them, so a
+// beat is never lost to whichever window happened to end the frame.
+AudioFeatures FeatureTracker_Advance(FeatureTracker *tracker,
+                                     const float *samples, int sampleCount,
+                                     int upTo, int sampleRate);
+
+// The samples the tracker last measured, for a scene that draws the sound
+// itself: *outCount values, valid until the next Update or Advance, and 0
+// before the first one.
+const float *FeatureTracker_Window(const FeatureTracker *tracker,
+                                   int *outCount);
 
 // The magnitudes the tracker measured on its last Update: *outCount values,
 // bin k covering k * sampleRate / FEATURES_WINDOW Hz, valid until the next

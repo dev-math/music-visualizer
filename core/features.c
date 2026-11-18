@@ -214,6 +214,21 @@ static void remember_spectrum(FeatureTracker *tracker, const float *magnitudes,
     tracker->spectrumBins = kept;
 }
 
+static void remember_window(FeatureTracker *tracker, const float *window,
+                            int count) {
+    int kept = count < FEATURES_WINDOW ? count : FEATURES_WINDOW;
+    for (int i = 0; i < kept; i++)
+        tracker->window[i] = window[i];
+    tracker->windowSamples = kept;
+}
+
+const float *FeatureTracker_Window(const FeatureTracker *tracker,
+                                   int *outCount) {
+    assert(tracker != NULL && outCount != NULL);
+    *outCount = tracker->windowSamples;
+    return tracker->window;
+}
+
 const float *FeatureTracker_Spectrum(const FeatureTracker *tracker,
                                      int *outCount) {
     assert(tracker != NULL && outCount != NULL);
@@ -229,6 +244,7 @@ AudioFeatures FeatureTracker_Update(FeatureTracker *tracker,
     float magnitudes[FEATURES_MAX_WINDOW / 2];
     Features_Spectrum(window, count, magnitudes);
     remember_spectrum(tracker, magnitudes, count / 2);
+    remember_window(tracker, window, count);
 
     float energy[FEATURES_BANDS];
     float level[FEATURES_BANDS];
@@ -260,6 +276,50 @@ AudioFeatures FeatureTracker_Update(FeatureTracker *tracker,
 
     for (int band = 0; band < FEATURES_BANDS; band++)
         remember_energy(&tracker->history[band], energy[band]);
+    return features;
+}
+
+// The most windows one call will analyse. Two covers a frame at 30 fps with
+// room to spare; past that the cursor has jumped rather than advanced, and
+// replaying the gap would cost more than the frame it is serving.
+enum { ADVANCE_MAX_WINDOWS = 4 };
+
+AudioFeatures FeatureTracker_Advance(FeatureTracker *tracker,
+                                     const float *samples, int sampleCount,
+                                     int upTo, int sampleRate) {
+    assert(tracker != NULL && samples != NULL && sampleRate > 0);
+    assert(sampleCount >= 0 && upTo >= 0);
+
+    int last = upTo < sampleCount ? upTo : sampleCount;
+    int from = tracker->analysedTo;
+    // A jump forwards or any step backwards: start from the newest window
+    // that fits instead of walking there.
+    int furthestBack = last - ADVANCE_MAX_WINDOWS * FEATURES_WINDOW;
+    if (from < furthestBack || from > last)
+        from = furthestBack;
+    if (from < 0)
+        from = 0;
+
+    AudioFeatures features = {tracker->bass, tracker->mid, tracker->treble,
+                              false,         0.0f,         tracker->beatPulse};
+    bool beatInAnyWindow = false;
+    float strongest = 0.0f;
+
+    while (from + FEATURES_WINDOW <= last) {
+        features = FeatureTracker_Update(tracker, samples + from,
+                                         FEATURES_WINDOW, sampleRate);
+        beatInAnyWindow = beatInAnyWindow || features.beat;
+        if (features.beatStrength > strongest)
+            strongest = features.beatStrength;
+        from += FEATURES_WINDOW;
+    }
+    tracker->analysedTo = from;
+
+    // The bands and the pulse are the state after the newest window, which
+    // is what the frame should show. The beat is a yes/no about the whole
+    // stretch: a kick in the first of three windows is still a kick.
+    features.beat = beatInAnyWindow;
+    features.beatStrength = strongest;
     return features;
 }
 

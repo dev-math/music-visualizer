@@ -628,10 +628,17 @@ static int should_hand_the_scene_the_music_it_measured(void) {
     FeatureTracker_Update(&tracker, window, FEATURES_WINDOW, 44100);
 
     FrameParams params = {0};
-    FrameParams_SetMusic(&params, window, FEATURES_WINDOW, &tracker);
+    FrameParams_SetMusic(&params, &tracker);
 
-    CHECK(params.samples == window);
+    // The tracker's own copy, not the caller's buffer: the scene draws these
+    // a stage later, and in mpd follow mode the track that supplied them may
+    // have been freed by then.
+    int samples = 0;
+    CHECK(params.samples == FeatureTracker_Window(&tracker, &samples));
+    CHECK(params.samples != window);
     CHECK(params.sampleCount == FEATURES_WINDOW);
+    CHECK_AND_FAIL(params.samples != NULL);
+    CHECK(params.samples[0] == window[0]);
     CHECK(params.spectrumCount == FEATURES_WINDOW / 2);
 
     int bins = 0;

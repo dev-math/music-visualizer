@@ -376,6 +376,95 @@ static int should_keep_bands_inside_the_unit_range(void) {
 
 // Without a track the app still has to animate, so the stand-in must move
 // and must stay in the same range as the real thing.
+// The gap this closes. A frame at 30 fps advances the cursor 1470 samples
+// while a window is 1024, so sampling one window per frame steps straight
+// over a third of the track -- and a kick that lands in the step is never
+// seen at all. Here the only sound in the track sits in the window between
+// two frame cursors: measuring at the cursors finds silence, walking the
+// windows finds it.
+static int should_analyse_the_windows_between_frames(void) {
+    enum { TRACK = N * 4, BURST_AT = N };
+    static float track[TRACK];
+    memset(track, 0, sizeof track);
+    fill_sine(track + BURST_AT, N, 60.0f, 0.90f);
+
+    // What the old one-window-per-frame measurement saw: the cursor before
+    // the burst, then the cursor after it.
+    FeatureTracker atCursors;
+    FeatureTracker_Init(&atCursors);
+    FeatureTracker_Update(&atCursors, track, N, RATE);
+    AudioFeatures missed =
+        FeatureTracker_Update(&atCursors, track + N * 2, N, RATE);
+    CHECK(missed.bass == 0.0f);
+
+    // And what walking every window in between sees.
+    FeatureTracker walking;
+    FeatureTracker_Init(&walking);
+    AudioFeatures caught =
+        FeatureTracker_Advance(&walking, track, TRACK, N * 2, RATE);
+    CHECK(caught.bass > 0.3f);
+    return CHECK_RESULT();
+}
+
+// A cursor that has jumped -- a seek, a new track, a stalled frame -- must
+// not be caught up with window by window: thousands of FFTs would stall the
+// very frame they were meant to serve. The newest windows are what matters,
+// so the tracker skips to them, which shows up as it reporting the sound at
+// the END of the jump rather than at the start.
+static int should_skip_ahead_after_a_long_jump(void) {
+    enum { TRACK = N * 200 };
+    static float track[TRACK];
+    memset(track, 0, sizeof track);
+    fill_sine(track + N * 198, N, 60.0f, 0.90f);
+
+    FeatureTracker tracker;
+    FeatureTracker_Init(&tracker);
+    AudioFeatures features =
+        FeatureTracker_Advance(&tracker, track, TRACK, N * 199, RATE);
+
+    CHECK(features.bass > 0.3f);
+    return CHECK_RESULT();
+}
+
+// Going backwards is a seek too, and must not walk the whole track again.
+static int should_restart_after_a_seek_backwards(void) {
+    enum { TRACK = N * 20 };
+    static float track[TRACK];
+    memset(track, 0, sizeof track);
+    fill_sine(track, N, 60.0f, 0.90f);
+
+    FeatureTracker tracker;
+    FeatureTracker_Init(&tracker);
+    FeatureTracker_Advance(&tracker, track, TRACK, N * 19, RATE);
+    AudioFeatures rewound =
+        FeatureTracker_Advance(&tracker, track, TRACK, N, RATE);
+
+    CHECK(rewound.bass > 0.3f);
+    return CHECK_RESULT();
+}
+
+// The samples are copied, not borrowed: a scene draws them a stage later,
+// and in mpd follow mode the track they came from may be freed by then.
+static int should_keep_the_window_it_measured(void) {
+    float window[N];
+    fill_sine(window, N, 440.0f, 0.5f);
+
+    FeatureTracker tracker;
+    FeatureTracker_Init(&tracker);
+
+    int count = 0;
+    CHECK(FeatureTracker_Window(&tracker, &count) != NULL);
+    CHECK(count == 0);
+
+    FeatureTracker_Update(&tracker, window, N, RATE);
+    const float *kept = FeatureTracker_Window(&tracker, &count);
+    CHECK_AND_FAIL(count == N);
+    CHECK(kept != window);
+    for (int i = 0; i < N; i++)
+        CHECK_AND_FAIL(kept[i] == window[i]);
+    return CHECK_RESULT();
+}
+
 static int should_animate_without_music(void) {
     AudioFeatures first = Features_Idle(0.0f);
     AudioFeatures later = Features_Idle(0.4f);
@@ -441,6 +530,10 @@ int main(void) {
     CHECK_RUN(should_decay_at_the_same_rate_whatever_the_window);
     CHECK_RUN(should_not_pulse_without_a_beat);
     CHECK_RUN(should_keep_bands_inside_the_unit_range);
+    CHECK_RUN(should_analyse_the_windows_between_frames);
+    CHECK_RUN(should_skip_ahead_after_a_long_jump);
+    CHECK_RUN(should_restart_after_a_seek_backwards);
+    CHECK_RUN(should_keep_the_window_it_measured);
     CHECK_RUN(should_animate_without_music);
     CHECK_RUN(should_keep_the_spectrum_it_measured);
 

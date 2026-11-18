@@ -131,7 +131,7 @@ static int should_render_every_preset(void) {
                                     .beat = true,
                                     .beatStrength = 1.2f}};
     FeatureTracker_Update(&tracker, samples, FEATURES_WINDOW, 44100);
-    FrameParams_SetMusic(&params, samples, FEATURES_WINDOW, &tracker);
+    FrameParams_SetMusic(&params, &tracker);
 
     int count = 0;
     const ScenePreset *presets = Scenes_All(&count);
@@ -177,7 +177,7 @@ static int should_draw_something_for_every_preset(void) {
                                             .beat = step % 12 == 0,
                                             .beatStrength = 1.3f},
                                   .visual = presets[at].look.visual};
-            FrameParams_SetMusic(&params, samples, FEATURES_WINDOW, &tracker);
+            FrameParams_SetMusic(&params, &tracker);
             frame = Pipeline_RenderFrame(pipeline, presets[at].look.root,
                                          presets[at].look.camera, &params);
         }
@@ -232,7 +232,7 @@ static int should_not_burn_out_under_a_loud_signal(void) {
                                             .beat = step % 8 == 0,
                                             .beatStrength = 1.6f},
                                   .visual = presets[at].look.visual};
-            FrameParams_SetMusic(&params, samples, FEATURES_WINDOW, &tracker);
+            FrameParams_SetMusic(&params, &tracker);
             frame = Pipeline_RenderFrame(pipeline, presets[at].look.root,
                                          presets[at].look.camera, &params);
         }

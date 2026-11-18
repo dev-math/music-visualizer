@@ -120,10 +120,10 @@ static void measure(Follow *follow, double now, FrameParams *outParams) {
         return;
     }
 
-    const float *window = follow->track.samples + (int)at;
-    outParams->audio = FeatureTracker_Update(
-        &follow->tracker, window, FEATURES_WINDOW, follow->track.sampleRate);
-    FrameParams_SetMusic(outParams, window, FEATURES_WINDOW, &follow->tracker);
+    outParams->audio = FeatureTracker_Advance(
+        &follow->tracker, follow->track.samples, follow->track.sampleCount,
+        (int)at, follow->track.sampleRate);
+    FrameParams_SetMusic(outParams, &follow->tracker);
 }
 
 static bool follow_next(void *state, FrameParams *outParams) {

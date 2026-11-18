@@ -56,10 +56,10 @@ typedef struct {
 } FrameParams;
 
 // Hands the scene the music the features were just measured from. A scene
-// that only reacts to the band energies never needs this; one that draws a
-// waveform or a spectrum does.
-void FrameParams_SetMusic(FrameParams *params, const float *window, int count,
-                          const FeatureTracker *tracker);
+// that only reacts to the band levels never needs this; one that draws a
+// waveform or a spectrum does. The tracker keeps its own copy of both, so
+// there is no caller buffer to outlive here.
+void FrameParams_SetMusic(FrameParams *params, const FeatureTracker *tracker);
 
 // Where a node sits this frame: its resting pose with the bindings applied.
 typedef struct {

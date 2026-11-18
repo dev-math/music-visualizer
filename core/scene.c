@@ -10,12 +10,10 @@ static const Color FACE_PALETTE[] = {0xFF4136, 0xFF851B, 0xFFDC00, 0x2ECC40,
                                      0x0074D9, 0xB10DC9, 0xF012BE, 0x01FF70};
 enum { FACE_PALETTE_SIZE = sizeof FACE_PALETTE / sizeof FACE_PALETTE[0] };
 
-void FrameParams_SetMusic(FrameParams *params, const float *window, int count,
-                          const FeatureTracker *tracker) {
-    assert(params != NULL && window != NULL && count > 0 && tracker != NULL);
+void FrameParams_SetMusic(FrameParams *params, const FeatureTracker *tracker) {
+    assert(params != NULL && tracker != NULL);
 
-    params->samples = window;
-    params->sampleCount = count;
+    params->samples = FeatureTracker_Window(tracker, &params->sampleCount);
     params->spectrum = FeatureTracker_Spectrum(tracker, &params->spectrumCount);
 }
 
