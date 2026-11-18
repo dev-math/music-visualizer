@@ -34,8 +34,18 @@ static const int FRAME_HEIGHT = 384;
 static const int WINDOW_SCALE = 2;
 
 // How long one preset stays before the show moves on, after which the change
-// waits for the next beat. Milkdrop's own default is in this range.
-static const float PRESET_HOLD_SECONDS = 25.0f;
+// waits for the next beat. Milkdrop's own defaults: sixteen seconds plus up
+// to ten more, drawn per preset, so the changes do not fall into a rhythm
+// the viewer starts to expect.
+static const float PRESET_HOLD_SECONDS = 16.0f;
+static const float PRESET_HOLD_JITTER_SECONDS = 10.0f;
+
+// And the loudness that cuts to the next preset without waiting, out of the
+// three bands' possible 3.0. Steady music adds up to about 1.5, so this is
+// a genuine hit rather than a loud passage. Milkdrop leaves hard cuts off by
+// default; the whole point here is for the show to answer the music, so they
+// are on.
+static const float PRESET_HARD_CUT = 2.2f;
 
 // Everything the frame loop reads to answer "what is the music doing now":
 // the track (empty when none was given), the beat history the features are
@@ -285,6 +295,8 @@ static ShowPresets choose_presets(const Options *options, const Model *model) {
     return (ShowPresets){.presets = presets,
                          .count = count,
                          .holdSeconds = PRESET_HOLD_SECONDS,
+                         .holdJitterSeconds = PRESET_HOLD_JITTER_SECONDS,
+                         .hardCutThreshold = PRESET_HARD_CUT,
                          .seed = seed};
 }
 

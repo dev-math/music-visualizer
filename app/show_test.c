@@ -10,6 +10,10 @@ typedef struct {
     int handed;
     int beatEvery;         // 0 for no beats at all
     float secondsPerFrame; // 0 means one thirtieth, the usual frame
+    // Each band set to this, so a test can hand the loop a loudness worth
+    // cutting on. 0 is silence as far as the bands are concerned.
+    float bands;
+    int loudEvery; // 0 applies `bands` to every frame
 } FakeCountdownSource;
 
 static bool FakeCountdownSource_Next(void *state, FrameParams *outParams) {
@@ -23,6 +27,14 @@ static bool FakeCountdownSource_Next(void *state, FrameParams *outParams) {
     outParams->seconds = (float)source->handed * step;
     outParams->audio.beat =
         source->beatEvery > 0 && source->handed % source->beatEvery == 0;
+
+    bool loudNow =
+        source->loudEvery == 0 || source->handed % source->loudEvery == 0;
+    float level = loudNow ? source->bands : 0.0f;
+    outParams->audio.bass = level;
+    outParams->audio.mid = level;
+    outParams->audio.treble = level;
+
     source->handed++;
     return true;
 }
@@ -322,6 +334,119 @@ static int should_change_on_the_first_beat_after_the_hold(void) {
     return CHECK_RESULT();
 }
 
+// A big enough hit changes the preset there and then, without waiting out
+// the hold. This is the responsive path: the hold is a hundred seconds here,
+// so only the loudness can explain the change.
+static int should_cut_on_a_loud_hit(void) {
+    Stage stage;
+    CHECK_AND_FAIL(stage_open(&stage));
+
+    FakeCountdownSource source = {
+        .remaining = 4, .secondsPerFrame = 1.0f, .bands = 0.9f, .loudEvery = 3};
+    FakeRecordingSink sink = {0};
+    ShowPresets presets = {.count = STAGE_PRESETS,
+                           .holdSeconds = 100.0f,
+                           .hardCutThreshold = 2.2f,
+                           .seed = 11};
+    bool completed = run_presets(&stage, &presets, &source, &sink);
+
+    Pipeline_Destroy(stage.pipeline);
+    CHECK(completed);
+    CHECK_AND_FAIL(sink.presented == 4);
+    // Frame 0 is loud (0 % 3 == 0) and cuts, so frame 1 wears a new preset.
+    CHECK(sink.presetSeen[1] != sink.presetSeen[0]);
+    return CHECK_RESULT();
+}
+
+// And it must not keep cutting. A chorus is loud for its whole length; if
+// every frame of it cleared the threshold the show would change preset
+// thirty times a second, which is a strobe rather than a visualiser.
+static int should_not_cut_again_while_the_music_stays_loud(void) {
+    Stage stage;
+    CHECK_AND_FAIL(stage_open(&stage));
+
+    // Loud on every frame, a frame every tenth of a second: a second of
+    // chorus. Only the first frame may cut.
+    FakeCountdownSource source = {
+        .remaining = 8, .secondsPerFrame = 0.1f, .bands = 1.0f};
+    FakeRecordingSink sink = {0};
+    ShowPresets presets = {.count = STAGE_PRESETS,
+                           .holdSeconds = 100.0f,
+                           .hardCutThreshold = 2.2f,
+                           .seed = 5};
+    bool completed = run_presets(&stage, &presets, &source, &sink);
+
+    Pipeline_Destroy(stage.pipeline);
+    CHECK(completed);
+    CHECK_AND_FAIL(sink.presented == 8);
+    // One change, on the first frame; every frame after it holds.
+    for (int frame = 2; frame < 8; frame++)
+        CHECK_AND_FAIL(sink.presetSeen[frame] == sink.presetSeen[1]);
+    return CHECK_RESULT();
+}
+
+// With hard cuts switched off, loudness means nothing: zero has to mean off
+// here as everywhere else, or every caller would have to neutralise it.
+static int should_ignore_loudness_without_a_threshold(void) {
+    Stage stage;
+    CHECK_AND_FAIL(stage_open(&stage));
+
+    FakeCountdownSource source = {
+        .remaining = 6, .secondsPerFrame = 1.0f, .bands = 1.0f};
+    FakeRecordingSink sink = {0};
+    ShowPresets presets = {
+        .count = STAGE_PRESETS, .holdSeconds = 100.0f, .seed = 9};
+    bool completed = run_presets(&stage, &presets, &source, &sink);
+
+    Pipeline_Destroy(stage.pipeline);
+    CHECK(completed);
+    CHECK_AND_FAIL(sink.presented == 6);
+    for (int frame = 1; frame < 6; frame++)
+        CHECK_AND_FAIL(sink.presetSeen[frame] == sink.presetSeen[0]);
+    return CHECK_RESULT();
+}
+
+// The jitter has to come from the seed, not the clock, or a render would
+// stop being reproducible -- and two different seeds have to actually
+// disagree, or it is not jitter at all.
+static int should_draw_the_jitter_from_the_seed(void) {
+    Stage first, second, third;
+    CHECK_AND_FAIL(stage_open(&first));
+    CHECK_AND_FAIL(stage_open(&second));
+    CHECK_AND_FAIL(stage_open(&third));
+
+    FakeCountdownSource sourceA = {
+        .remaining = 8, .beatEvery = 1, .secondsPerFrame = 1.0f};
+    FakeCountdownSource sourceB = sourceA, sourceC = sourceA;
+    FakeRecordingSink sinkA = {0}, sinkB = {0}, sinkC = {0};
+    ShowPresets same = {.count = STAGE_PRESETS,
+                        .holdSeconds = 1.0f,
+                        .holdJitterSeconds = 4.0f,
+                        .seed = 4};
+    ShowPresets other = same;
+    other.seed = 1234;
+
+    bool ranA = run_presets(&first, &same, &sourceA, &sinkA);
+    bool ranB = run_presets(&second, &same, &sourceB, &sinkB);
+    bool ranC = run_presets(&third, &other, &sourceC, &sinkC);
+
+    Pipeline_Destroy(first.pipeline);
+    Pipeline_Destroy(second.pipeline);
+    Pipeline_Destroy(third.pipeline);
+    CHECK_AND_FAIL(ranA && ranB && ranC);
+
+    bool sameSeedAgrees = true, otherSeedDiffers = false;
+    for (int frame = 0; frame < 8; frame++) {
+        sameSeedAgrees = sameSeedAgrees &&
+                         sinkA.presetSeen[frame] == sinkB.presetSeen[frame];
+        otherSeedDiffers = otherSeedDiffers ||
+                           sinkA.presetSeen[frame] != sinkC.presetSeen[frame];
+    }
+    CHECK(sameSeedAgrees);
+    CHECK(otherSeedDiffers);
+    return CHECK_RESULT();
+}
+
 // Asking for the next one does not wait for a beat, or the key would feel
 // broken in a quiet passage.
 static int should_change_at_once_when_asked(void) {
@@ -412,6 +537,10 @@ int main(void) {
     CHECK_RUN(should_stay_on_a_single_preset);
     CHECK_RUN(should_wait_for_a_beat_before_changing);
     CHECK_RUN(should_change_on_the_first_beat_after_the_hold);
+    CHECK_RUN(should_cut_on_a_loud_hit);
+    CHECK_RUN(should_not_cut_again_while_the_music_stays_loud);
+    CHECK_RUN(should_ignore_loudness_without_a_threshold);
+    CHECK_RUN(should_draw_the_jitter_from_the_seed);
     CHECK_RUN(should_change_at_once_when_asked);
     CHECK_RUN(should_never_repeat_the_preset_it_is_leaving);
     CHECK_RUN(should_follow_the_same_order_from_the_same_seed);

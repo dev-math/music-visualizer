@@ -1,5 +1,6 @@
 #include "app/show.h"
 #include <assert.h>
+#include <math.h>
 #include <stddef.h>
 
 static const double MS_PER_FRAME = 1000.0 / SHOW_FPS;
@@ -30,13 +31,24 @@ float FrameClock_Advance(FrameClock *clock, double now) {
     return clock->seconds;
 }
 
-// Where the show is: which preset is up, when it started, and whether it is
-// waiting for a beat to move on.
+// How much a hard cut raises its own threshold, and how long that takes to
+// ease back. Raising it past anything the music can reach is what stops a
+// loud passage cutting on every frame; the half-life is then the shortest
+// gap between two hard cuts. Milkdrop doubles and decays the same way.
+static const float HARD_CUT_RISE = 2.0f;
+static const float HARD_CUT_HALF_LIFE = 20.0f;
+
+// Where the show is: which preset is up, when it started, how long it is
+// being held for, whether it is waiting for a beat to move on, and how loud
+// the music has to get to cut straight to the next one.
 typedef struct {
     const ShowPresets *presets;
     int current;
     float startedAt;
+    float holdFor;
     bool dueForAChange;
+    float cutThreshold;
+    float lastSeconds;
     unsigned seed;
 } PresetWalk;
 
@@ -51,6 +63,18 @@ static unsigned next_random(unsigned *seed) {
 // Never the same preset twice in a row: a change the viewer cannot see is
 // worse than no change at all. Drawn from the others, so with two presets it
 // alternates and with one it stays put.
+// How long the preset starting now is held for: the base time plus its own
+// slice of the jitter. Drawn from the seeded generator rather than the
+// clock, so a render stays reproducible frame for frame.
+static float hold_for(PresetWalk *walk) {
+    float jitter = walk->presets->holdJitterSeconds;
+    if (jitter <= 0.0f)
+        return walk->presets->holdSeconds;
+
+    float share = (float)(next_random(&walk->seed) % 1000u) / 1000.0f;
+    return walk->presets->holdSeconds + share * jitter;
+}
+
 static void change_preset(PresetWalk *walk, float seconds) {
     int count = walk->presets->count;
     if (count > 1) {
@@ -58,21 +82,54 @@ static void change_preset(PresetWalk *walk, float seconds) {
         walk->current = (walk->current + 1 + step) % count;
     }
     walk->startedAt = seconds;
+    walk->holdFor = hold_for(walk);
     walk->dueForAChange = false;
 }
 
+// A hit big enough to cut on, which also raises the bar for the next one.
+// Without that rise the whole of a loud chorus would clear the threshold and
+// the show would change preset on every frame of it.
+static bool hard_cut(PresetWalk *walk, const FrameParams *params,
+                     float elapsed) {
+    float base = walk->presets->hardCutThreshold;
+    if (base <= 0.0f)
+        return false;
+
+    float loudness =
+        params->audio.bass + params->audio.mid + params->audio.treble;
+    if (loudness > walk->cutThreshold) {
+        walk->cutThreshold *= HARD_CUT_RISE;
+        return true;
+    }
+
+    float over = walk->cutThreshold - base;
+    if (over > 0.0f)
+        walk->cutThreshold =
+            base + over * powf(0.5f, elapsed / HARD_CUT_HALF_LIFE);
+    return false;
+}
+
 // Milkdrop moves on by itself after a while; waiting for the next beat means
-// the change lands with the music rather than in the middle of a bar. The
-// viewer asking for the next one does not wait.
+// the change lands with the music rather than in the middle of a bar. A big
+// enough hit does not wait at all, and neither does the viewer asking for
+// the next one.
 static void consider_a_change(PresetWalk *walk, const FrameParams *params,
                               bool asked) {
+    float elapsed = params->seconds - walk->lastSeconds;
+    walk->lastSeconds = params->seconds;
+
     if (asked) {
         change_preset(walk, params->seconds);
         return;
     }
 
-    float hold = walk->presets->holdSeconds;
-    if (hold > 0.0f && params->seconds - walk->startedAt >= hold)
+    if (hard_cut(walk, params, elapsed > 0.0f ? elapsed : 0.0f)) {
+        change_preset(walk, params->seconds);
+        return;
+    }
+
+    if (walk->holdFor > 0.0f &&
+        params->seconds - walk->startedAt >= walk->holdFor)
         walk->dueForAChange = true;
     if (walk->dueForAChange && params->audio.beat)
         change_preset(walk, params->seconds);
@@ -101,12 +158,17 @@ bool Show_Run(Pipeline *pipeline, const ShowPresets *presets,
     (void)sound;
 
     bool wireframe = false;
-    PresetWalk walk = {.presets = presets, .seed = presets->seed};
+    // The threshold starts at the base rather than zero, or the first frame
+    // of any sound at all would read as a hit worth cutting on.
+    PresetWalk walk = {.presets = presets,
+                       .seed = presets->seed,
+                       .cutThreshold = presets->hardCutThreshold};
     // The first preset is drawn from the seed too, so the show does not
     // always open on the same one.
     if (presets->count > 1)
         walk.current =
             (int)(next_random(&walk.seed) % (unsigned)presets->count);
+    walk.holdFor = hold_for(&walk);
 
     while (true) {
         // Declared inside the loop, so a source that pointed at a window of

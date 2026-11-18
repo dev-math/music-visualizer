@@ -75,6 +75,21 @@ typedef struct {
     // Seconds before moving on, after which the change waits for the next
     // beat so it lands with the music. 0 never moves on by itself.
     float holdSeconds;
+    // Up to this much more, drawn per preset. Milkdrop holds a preset for a
+    // base time plus a random extra, and that is most of why its shows do
+    // not feel scheduled: a fixed hold has every change land on the beat of
+    // a metronome the viewer starts to anticipate. 0 for a fixed hold.
+    float holdJitterSeconds;
+    // Loudness that cuts to the next preset at once, out of a possible 3
+    // (the three bands added up, each one 0..1). This is Milkdrop's "hard
+    // cut": a big enough hit changes the preset there and then instead of
+    // waiting out the hold.
+    //
+    // It protects itself from firing over and over -- each cut multiplies
+    // the threshold, which then eases back down -- so a loud passage gives
+    // one change and not thirty. 0 for no hard cuts, which is Milkdrop's
+    // own default.
+    float hardCutThreshold;
     unsigned seed; // the same seed gives the same order of presets
 } ShowPresets;
 
