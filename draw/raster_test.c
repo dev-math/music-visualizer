@@ -459,12 +459,55 @@ static int should_interpolate_depth_across_the_triangle(void) {
     return CHECK_RESULT();
 }
 
-static int should_abort_depth_triangle_outside(const triangleTestCases *tc) {
+// How far outside the frame the clipping cases below reach. The reference
+// framebuffer is padded by this much on every side, so a triangle that
+// leaves the frame still lands inside the reference.
+enum { CLIP_PAD = 24 };
+
+static Pixel shifted(Pixel p) {
+    Pixel moved = {p.x + CLIP_PAD, p.y + CLIP_PAD};
+    return moved;
+}
+
+// A triangle with corners off screen must paint exactly the pixels it would
+// have painted with no edges in the way. The reference is the rasteriser
+// itself, drawing the same triangle moved into a framebuffer big enough to
+// hold all of it: translating a triangle translates its coverage, so the
+// frame-sized window of the reference is what the clipped draw owes us.
+// Checking a count instead would pass for a triangle clipped to the wrong
+// pixels, and recomputing the coverage here would just repeat the code.
+static int
+should_clip_a_depth_triangle_to_the_frame(const triangleTestCases *tc) {
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    Framebuffer *reference = Framebuffer_Create(TEST_WIDTH + 2 * CLIP_PAD,
+                                                TEST_HEIGHT + 2 * CLIP_PAD);
+    CHECK_AND_FAIL(fb != NULL && reference != NULL);
+
+    Draw_FilledTriangleDepth(fb, at_depth(tc->p0, 0.5f), at_depth(tc->p1, 0.5f),
+                             at_depth(tc->p2, 0.5f), RED);
+    Draw_FilledTriangleDepth(reference, at_depth(shifted(tc->p0), 0.5f),
+                             at_depth(shifted(tc->p1), 0.5f),
+                             at_depth(shifted(tc->p2), 0.5f), RED);
+    dump_image(fb);
+
+    for (int y = 0; y < TEST_HEIGHT; y++) {
+        for (int x = 0; x < TEST_WIDTH; x++)
+            CHECK_AND_FAIL(pixel_at(fb, x, y) ==
+                           pixel_at(reference, x + CLIP_PAD, y + CLIP_PAD));
+    }
+
+    Framebuffer_Destroy(reference);
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+static int
+should_draw_nothing_for_a_depth_triangle_outside(const triangleTestCases *tc) {
     Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
-    CHECK_ABORTS(Draw_FilledTriangleDepth(fb, at_depth(tc->p0, 0.5f),
-                                          at_depth(tc->p1, 0.5f),
-                                          at_depth(tc->p2, 0.5f), RED));
+    Draw_FilledTriangleDepth(fb, at_depth(tc->p0, 0.5f), at_depth(tc->p1, 0.5f),
+                             at_depth(tc->p2, 0.5f), RED);
+    CHECK(count_pixels_with_color(fb, RED) == 0);
     Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
@@ -779,8 +822,36 @@ int main(void) {
 
     CHECK_EACH_CASE(degenerate_cases,
                     should_draw_nothing_for_a_degenerate_triangle);
-    CHECK_EACH_CASE(triangle_outside_cases,
-                    should_abort_depth_triangle_outside);
+
+    static const triangleTestCases clipped_triangles[] = {
+        {"first corner off the left", {-6, 4}, {12, 1}, {10, 10}},
+        {"one corner below the frame", {2, 2}, {13, 3}, {6, TEST_HEIGHT + 7}},
+        {"one corner past the right edge", {1, 1}, {TEST_WIDTH + 8, 5}, {3, 9}},
+        {"off the top left corner", {-9, -5}, {9, 2}, {2, 9}},
+        {"every corner outside, covering the frame",
+         {-12, -8},
+         {TEST_WIDTH + 12, -8},
+         {TEST_WIDTH / 2, TEST_HEIGHT + 14}},
+        {"straddling two opposite edges", {-7, 3}, {TEST_WIDTH + 7, 4}, {8, 9}},
+    };
+    CHECK_EACH_CASE(clipped_triangles,
+                    should_clip_a_depth_triangle_to_the_frame);
+
+    static const triangleTestCases outside_triangles[] = {
+        {"entirely off the left", {-9, 2}, {-3, 1}, {-5, 9}},
+        {"entirely above", {2, -8}, {9, -3}, {5, -1}},
+        {"entirely past the right edge",
+         {TEST_WIDTH + 1, 2},
+         {TEST_WIDTH + 9, 3},
+         {TEST_WIDTH + 4, 9}},
+        {"entirely below",
+         {2, TEST_HEIGHT + 1},
+         {9, TEST_HEIGHT + 6},
+         {5, TEST_HEIGHT + 9}},
+    };
+    CHECK_EACH_CASE(outside_triangles,
+                    should_draw_nothing_for_a_depth_triangle_outside);
+
     CHECK_RUN(should_interpolate_depth_across_the_triangle);
 
     static const clippedLineTestCases clipped_lines[] = {

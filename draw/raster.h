@@ -32,8 +32,15 @@ void Draw_FilledTriangle(Framebuffer *fb, Pixel p0, Pixel p1, Pixel p2,
 // passed in any order. Depth is interpolated across the triangle from the
 // three corners. Covers the same pixels as Draw_FilledTriangle but walks a
 // bounding box with barycentric coordinates instead of scanlines. A
-// zero-area (degenerate) triangle draws nothing. Corners outside fb are a
-// caller bug and assert.
+// zero-area (degenerate) triangle draws nothing.
+//
+// Unlike the three above, corners outside fb are fine: the triangle is
+// clipped to the frame and only its visible part is drawn, so a triangle
+// that grows past the viewport loses the part that left rather than
+// vanishing. A triangle entirely outside draws nothing. Corners BEHIND the
+// camera are a different problem and cannot be fixed here -- the
+// perspective divide has already turned them into meaningless coordinates,
+// so they have to be dealt with before projection.
 void Draw_FilledTriangleDepth(Framebuffer *fb, Vertex v0, Vertex v1, Vertex v2,
                               Color color);
 

@@ -210,11 +210,16 @@ static inline int max3(int a, int b, int c) {
     return largest > c ? largest : c;
 }
 
+static inline int clamped(int value, int lowest, int highest) {
+    if (value < lowest)
+        return lowest;
+    return value > highest ? highest : value;
+}
+
 // Barycentric algorithm, with depth interpolation and the z-buffer.
 void Draw_FilledTriangleDepth(Framebuffer *fb, Vertex v0, Vertex v1, Vertex v2,
                               Color color) {
-    assert(is_inside(fb, v0.position) && is_inside(fb, v1.position) &&
-           is_inside(fb, v2.position));
+    assert(fb != NULL);
 
     long area = edge_function(v0.position, v1.position, v2.position);
     if (area == 0)
@@ -229,10 +234,19 @@ void Draw_FilledTriangleDepth(Framebuffer *fb, Vertex v0, Vertex v1, Vertex v2,
         area = -area;
     }
 
-    int minX = min3(v0.position.x, v1.position.x, v2.position.x);
-    int maxX = max3(v0.position.x, v1.position.x, v2.position.x);
-    int minY = min3(v0.position.y, v1.position.y, v2.position.y);
-    int maxY = max3(v0.position.y, v1.position.y, v2.position.y);
+    // Clipping the box is all the clipping a bounding-box rasteriser needs:
+    // the barycentric test already decides coverage per pixel, so dropping
+    // the rows and columns outside the frame leaves exactly the visible part
+    // of the triangle and every write lands in bounds. No new corners, and
+    // nothing to interpolate along a cut edge.
+    int minX = clamped(min3(v0.position.x, v1.position.x, v2.position.x), 0,
+                       fb->width - 1);
+    int maxX = clamped(max3(v0.position.x, v1.position.x, v2.position.x), 0,
+                       fb->width - 1);
+    int minY = clamped(min3(v0.position.y, v1.position.y, v2.position.y), 0,
+                       fb->height - 1);
+    int maxY = clamped(max3(v0.position.y, v1.position.y, v2.position.y), 0,
+                       fb->height - 1);
 
     for (int y = minY; y <= maxY; y++) {
         for (int x = minX; x <= maxX; x++) {
