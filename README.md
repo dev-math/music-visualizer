@@ -15,11 +15,16 @@ visualizer track.mp3 --render out.mp4   # write a video instead of a window
 
 | Flag | What it does |
 |---|---|
-| *(positional)* | The track to play and measure. Without one the scene animates on its own, on a built-in idle pulse. |
-| `--model file.obj` | Puts a mesh in the scene. Optional: without it the scene is the parametric surface alone. |
+| *(positional)* | The track to play and measure. Without one the visuals still run, on a built-in idle pulse. |
+| `--model file.obj` | Shows that mesh instead of picking presets: the one case where you say what you want to look at. |
+| `--seed N` | Fixes which presets come up and in what order, so a run (or a render) can be repeated exactly. |
 | `--mpd` | Takes the music from [mpd](https://www.musicpd.org/) instead of playing it. `MPD_HOST` and `MPD_PORT` say where (default `127.0.0.1:6600`), the same variables every other mpd client uses. |
 | `--library DIR` | The directory mpd plays from. Required with `--mpd`, because mpd reports paths relative to its own music directory and does not reveal that directory over the network. |
 | `--render out.mp4` | Renders every frame to a video with the track's audio muxed in, as fast as the machine manages, with no window and no audio device. Needs a track. |
+
+Without `--model` it behaves like Milkdrop: a **preset** is picked at random, held for
+about 25 seconds, and then swapped for another one **on the next beat**, so the change lands
+with the music. `N` moves on at once, `W` toggles wireframe, `Esc` quits.
 
 **Playing** and **rendering** both end when the music ends. **Following** does not: mpd being
 stopped, paused, unreachable or playing a stream that cannot be decoded all fall back to the
@@ -111,6 +116,7 @@ flowchart TB
         direction TB
         main["<b>main.c</b><br/><i>[wiring]</i><br/>arguments, lifetimes, which source and sink"]
         appmod["<b>app/</b><br/><i>[show · follow · render]</i><br/>the frame loop, and where frames come from and go"]
+        scenesmod["<b>scenes/</b><br/><i>[registry · waves · surfaces · tunnels · sparks]</i><br/>the presets, and the only file that names them"]
         core["<b>core/</b><br/><i>[scene · pipeline · plugin · features]</i><br/>scene tree, frame order, plugin contract, FFT"]
         effects["<b>effects/</b><br/><i>[feedback · blur · palette]</i><br/>the Milkdrop pass over the previous frame"]
         draw["<b>draw/</b><br/><i>[framebuffer · raster · ppm]</i><br/>pixels, z-buffer, lines, triangles, PPM out"]
@@ -123,8 +129,10 @@ flowchart TB
     mpd["<b>mpd</b><br/><i>[external]</i><br/>what is playing, over its own socket"]
 
     main --> appmod
+    main --> scenesmod
     appmod --> core
     appmod --> platform
+    scenesmod --> core
     main --> core
     main --> draw
     main --> mesh
@@ -177,6 +185,14 @@ how a frame is assembled, but not what the effects in it are.
 running them over the previous frame before the scene is drawn on top. It depends on `core`
 for the contract and `draw` for the pixels; nothing depends on it except `main.c`, which is
 where the chain is chosen.
+
+**`scenes/`** is the content: ten presets, each a scene tree with its bindings and the
+motion it asks of the effect chain. `registry.c` is the only file that names them, exactly as
+`effects/registry.c` is the only file that names the effects, so `core/` and `app/` are handed
+a table of `ScenePreset` and never learn what is in it. The presets are grouped by technique
+rather than one file each -- `waves.c` draws the sound as a line, `surfaces.c` deforms
+geometry, `tunnels.c` leans on the feedback loop, `sparks.c` draws points additively --
+because presets of a kind share their helpers.
 
 **`app/`** is the frame loop and the three ways of driving it. There is one loop, in
 `show.c`, and what differs between the modes is only **where a frame's time and audio come
@@ -259,6 +275,62 @@ widen the lens.
 
 When a table cannot express something, a node can set an `Animate` callback instead. It runs
 after the bindings and sees what they wrote, so it extends them rather than fighting them.
+
+### What a preset is
+
+A preset is a **look with a name on it**: the scene tree, the camera, and the motion the
+effect chain should apply. That last part matters, because a Milkdrop preset is as much
+about how the frame moves as about what is drawn on it.
+
+```c
+typedef struct {
+    float zoomRate;     // of the frame pushed outward per frame
+    float spin;         // radians per frame about the pivot
+    float pivotX, pivotY;  // 0 is the middle, -1 and 1 the edges
+    float driftX, driftY;  // constant pan, in fractions of the frame
+    float fade;         // brightness lost per frame
+    int   blurPasses;   // 0 sharp, 1 soft, 2 softer
+    float paletteDrift; // hue turns per second between beats
+    float audioGain;    // how hard the music modulates the motion
+} VisualKnobs;
+```
+
+The names are Geiss's, but these are **amounts rather than absolutes**, so an all-zero
+struct means "leave the frame alone" -- Milkdrop's `zoom` is `1 + zoomRate` and its `decay`
+is `1 - fade`. A C struct gets zero-initialised in a dozen places, and a zero that meant "a
+zoom of 0" would collapse the frame to a point; a zero that means "no zoom" cannot.
+
+The presets answer to the categories of the projectM
+[cream-of-the-crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop)
+collection, one each, built with the technique described in Geiss's
+[preset authoring guide](https://www.geisswerks.com/milkdrop/milkdrop_preset_authoring.html).
+**None of them is a port of a particular `.milk` file**: a Milkdrop preset is a parameter
+header plus per-frame equations plus HLSL warp and composite shaders, and this program has
+no equivalent for the shaders. What carries over is the parameter header, which maps almost
+one-to-one onto the knobs above, and the idea of each family.
+
+| Preset | Category | What it is |
+|---|---|---|
+| `ribbon` | Waveform | The sound above, its spectrum below, drawn additively |
+| `ring` | Dancer | The waveform wrapped round a circle that breathes with the bass |
+| `lissajous` | Drawing | A slow figure the sound nudges, left to pile up over a long trail |
+| `dome` | Geometric | A faceted hemisphere the bass inflates |
+| `ripples` | Reaction | A sheet of standing waves, one per band, crossing each other |
+| `spiral` | Hypnotic | A small ring the zoom pulls into an endless tunnel |
+| `nest` | Fractal | One outline, zoomed hard enough that its own copies nest inside it |
+| `motes` | Particles | A field of dots that rise, wrap round, and are shoved by the sound |
+| `twinkle` | Sparkle | Points placed by the spectrum, so each twinkles with its own band |
+| `rays` | Supernova | Rays from the middle, each as long as the sound under it |
+
+Two primitives exist for them. A **waveform node** (`SCENE_NODE_WAVEFORM`) walks the window
+of samples, or the spectrum, through a function of the caller's choosing -- so the same node
+kind draws a strip across the screen, a ring, or a field of particles -- and draws it as a
+line strip or as dots, replacing the pixels or adding light into them. And the rasteriser
+can **add** rather than replace (`DRAW_ADD`), saturating at white, which is Milkdrop's
+additive mode and what the Sparkle, Supernova and Particles families are made of.
+
+Unlike geometry, a waveform is *meant* to leave the frame, so its lines are clipped rather
+than dropped. Triangles still have to stay inside it; see the known gaps at the end.
 
 ### Blackboxes
 
@@ -380,12 +452,21 @@ tint on each beat. Then the scene is drawn on top, so fresh geometry stays sharp
 trail it leaves is what warps and fades.
 
 14. **The frame budget** (`core/pipeline.c`): the warp and the blur both touch every pixel,
-and measured at 1024x768 in the release build they cost 26 ms and 15 ms — 41 ms against the
-33 ms a 30 fps frame allows. At 512x384 the same chain costs about 10 ms, so that is the size
-the frame is rendered at, and SDL stretches it to a window twice as wide. Reduced-resolution
-feedback buffers are what Milkdrop does too. `make bench` re-measures both effects.
+and measured at 1024x768 in the release build they cost 28 ms and 15 ms — far over the
+33 ms a 30 fps frame allows, with the palette still to pay for. At 512x384 the same chain
+costs about 13 ms (warp 7, blur 3.7, hue turn 2, and the turn is skipped outright in a frame
+that asks for none), so that is the size the frame is rendered at, and SDL stretches it to a
+window twice as wide. Reduced-resolution feedback buffers are what Milkdrop does too.
+`make bench` re-measures the effects.
 
-15. **The three ways in and out** (`app/`): the loop above is the same one in every mode.
+15. **The presets** (`scenes/`): with no `--model` given, the show picks one of ten presets
+at random, holds it about 25 seconds and changes on the next beat after that, so the change
+lands with the music rather than mid-bar. Each preset carries its own scene, camera and
+`VisualKnobs`, which is what makes the effect chain's behaviour part of the preset instead
+of a constant buried in the effects. `make test IMAGES=1` writes each preset's settled frame
+to `build/images/preset-<name>.ppm`, so they can be looked at without running the app.
+
+16. **The three ways in and out** (`app/`): the loop above is the same one in every mode.
 Playing a track, the source tops up the speaker and reads the window under the playback
 cursor; following mpd, it asks mpd where it is and reads the window under *that* cursor,
 decoding whatever file mpd names; rendering, there is no clock at all — frame *n* is simply
@@ -397,7 +478,20 @@ to quit.
 
 Triangles that fall outside the viewport are skipped: the rasteriser requires on-screen corners and there is no clipping stage yet.
 
-Still missing: a clipping stage, so geometry may leave the viewport instead of being dropped (see [docs/project-plan.md](docs/project-plan.md)).
+Still missing:
+
+- **Triangle clipping.** Lines are clipped (a waveform is meant to run off the edge), but a
+  triangle with any corner outside the frame is still dropped whole, so a preset has to keep
+  its geometry inside the viewport. That is why the tunnel and fractal presets draw something
+  small and let the feedback zoom enlarge it, rather than drawing a full-screen tube.
+- **A radial warp.** Milkdrop's `warp` ripples the feedback by distance from the centre. The
+  sampler walks its source point by a constant per pixel, which is what makes it fast; a
+  radial term would have to be computed per pixel, so it was left out rather than shipped as
+  a knob that costs a third of the frame budget.
+- Milkdrop's warp and composite **pixel shaders** have no equivalent here, which is the
+  honest reason the presets answer to their categories rather than porting `.milk` files.
+
+See [docs/project-plan.md](docs/project-plan.md) for the requirements these map to.
 
 ## References
 - <https://en.wikipedia.org/wiki/MilkDrop>
