@@ -237,11 +237,30 @@ static int should_add_light_when_asked(void) {
     Sprite_Apply(fb, cover,
                  Sprite_PlacementFor(&params, COVER, COVER, WIDTH, HEIGHT));
 
-    // The frame's own grey is still in there, with the cover's red on top.
+    // The frame's own grey is still in there, with some of the cover's red
+    // added on top -- SOME, scaled by how solid the cover is, not all of it.
+    // Adding the full colour every frame would saturate the frame to white
+    // inside the feedback loop however faint the preset asked for.
     Color middle = pixel_at(fb, WIDTH / 2, HEIGHT / 2);
-    CHECK(((middle >> 16) & 0xFFu) == 0xFFu);
+    unsigned red = (middle >> 16) & 0xFFu;
+    CHECK(red > 0x20u);
+    CHECK(red < 0xFFu);
+    // Light only lands in the channels the cover has, so the grey's own
+    // green and blue are untouched.
     CHECK(((middle >> 8) & 0xFFu) == 0x20u);
     CHECK((middle & 0xFFu) == 0x20u);
+
+    // On the beat it is fully solid, so the whole of the cover's red goes in
+    // and the channel saturates.
+    FrameParams onTheBeat = {.visual = {.coverOpacity = 1.0f,
+                                        .coverSize = 0.5f,
+                                        .coverAdditive = true,
+                                        .audioGain = 1.0f},
+                             .audio = {.beatPulse = 1.0f}};
+    paint(fb, UNDER);
+    Sprite_Apply(fb, cover,
+                 Sprite_PlacementFor(&onTheBeat, COVER, COVER, WIDTH, HEIGHT));
+    CHECK(((pixel_at(fb, WIDTH / 2, HEIGHT / 2) >> 16) & 0xFFu) == 0xFFu);
 
     Image_Destroy(cover);
     Framebuffer_Destroy(fb);

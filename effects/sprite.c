@@ -62,6 +62,19 @@ SpritePlacement Sprite_PlacementFor(const FrameParams *params, int coverWidth,
     return placement;
 }
 
+// The colour at `weight` of its brightness, each channel on its own and
+// rounded so a full weight gives it back exactly.
+static Color dimmed(Color colour, int weight) {
+    Color scaled = 0;
+    for (int shift = 0; shift <= 16; shift += 8) {
+        unsigned channel = (colour >> shift) & 0xFFu;
+        unsigned lit = (channel * (unsigned)weight + FRAMEBUFFER_OPAQUE / 2) /
+                       FRAMEBUFFER_OPAQUE;
+        scaled |= (Color)(lit > 0xFFu ? 0xFFu : lit) << shift;
+    }
+    return scaled;
+}
+
 static int lowest_of(float value, int limit) {
     if (value < 0.0f)
         return 0;
@@ -122,7 +135,12 @@ void Sprite_Apply(Framebuffer *fb, const Image *cover,
 
             Pixel at = {x, y};
             if (placement.additive)
-                Framebuffer_AddPixel(fb, at, colour);
+                // Scaled by the weight before it is added, or the opacity
+                // knob would mean nothing in this mode: adding the cover's
+                // full brightness every frame inside the feedback loop
+                // saturates the frame to white whatever the preset asked
+                // for. The burn-out guard caught this on the motes preset.
+                Framebuffer_AddPixel(fb, at, dimmed(colour, placement.weight));
             else
                 Framebuffer_BlendPixel(fb, at, colour, placement.weight);
         }
