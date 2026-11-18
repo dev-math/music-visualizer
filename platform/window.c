@@ -59,6 +59,8 @@ static WindowKey key_from_sdl(SDL_Keycode keycode) {
         return WINDOW_KEY_ESCAPE;
     case SDLK_W:
         return WINDOW_KEY_W;
+    case SDLK_N:
+        return WINDOW_KEY_N;
     default:
         return WINDOW_KEY_OTHER;
     }

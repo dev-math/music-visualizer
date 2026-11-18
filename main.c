@@ -185,6 +185,8 @@ static bool window_present(void *state, const Framebuffer *fb,
             outInput->quit = true;
         if (event.key == WINDOW_KEY_W)
             outInput->toggleWireframe = true;
+        if (event.key == WINDOW_KEY_N)
+            outInput->nextPreset = true;
     }
     return true;
 }
@@ -348,11 +350,17 @@ static bool open_output(const Options *options, Pipeline **outPipeline) {
            Window_Open("cg-project", FRAME_WIDTH, FRAME_HEIGHT, WINDOW_SCALE);
 }
 
+static ScenePreset demoPreset;
+
 static bool run_show(Pipeline *pipeline, FrameSource source, FrameSink sink,
                      const Model *model) {
-    ShowScene scene = {
-        .root = build_scene(model), .camera = &CAMERA, .visual = DEMO_VISUAL};
-    return Show_Run(pipeline, &scene, &source, &sink);
+    demoPreset = (ScenePreset){.name = "demo",
+                               .category = "Geometric",
+                               .look = {.root = build_scene(model),
+                                        .camera = &CAMERA,
+                                        .visual = DEMO_VISUAL}};
+    ShowPresets presets = {.presets = &demoPreset, .count = 1};
+    return Show_Run(pipeline, &presets, &source, &sink);
 }
 
 // Everything a render needs beyond the shared pieces: the frames come off

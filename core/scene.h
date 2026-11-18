@@ -186,6 +186,7 @@ void Scene_Render(Framebuffer *fb, const SceneNode *root, Mat4 viewProjection,
                   const FrameParams *params);
 
 // The camera is driven the same way, with its own small set of targets.
+// (SceneLook, at the bottom of this header, ties a tree to one of these.)
 typedef enum {
     SCENE_CAMERA_DISTANCE, // how far back from the origin, > 0
     SCENE_CAMERA_TILT,     // radians about x
@@ -211,5 +212,24 @@ typedef struct {
 // view and the perspective projection for the given aspect ratio.
 Mat4 SceneCamera_ViewProjection(const SceneCamera *camera, float aspect,
                                 const FrameParams *params);
+
+// Everything that makes one look: the tree to draw, the camera to draw it
+// with, and what the effect chain should do with the frame afterwards. These
+// three only ever travel together, because changing one without the others
+// is not a different look but a broken one.
+typedef struct {
+    const SceneNode *root;
+    const SceneCamera *camera;
+    VisualKnobs visual;
+} SceneLook;
+
+// A look with a name on it, which is what Milkdrop calls a preset. The
+// category is the family of Milkdrop presets it answers to, so what a preset
+// was aiming at stays attached to it.
+typedef struct {
+    const char *name;
+    const char *category;
+    SceneLook look;
+} ScenePreset;
 
 #endif

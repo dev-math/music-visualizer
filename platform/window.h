@@ -13,6 +13,7 @@ typedef enum {
     WINDOW_KEY_OTHER,
     WINDOW_KEY_ESCAPE,
     WINDOW_KEY_W,
+    WINDOW_KEY_N,
 } WindowKey;
 
 typedef enum {

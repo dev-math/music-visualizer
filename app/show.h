@@ -48,6 +48,7 @@ typedef struct {
 typedef struct {
     bool quit;
     bool toggleWireframe;
+    bool nextPreset; // move on now, without waiting for the hold or a beat
 } ShowInput;
 
 // Where a finished frame goes. It is handed the frame's parameters too, so a
@@ -61,19 +62,26 @@ typedef struct {
     void *state;
 } FrameSink;
 
-// What is on screen: the scene, the camera looking at it, and what the
-// effect chain should do with the frame. Those three travel together --
-// a preset is exactly this -- so they are handed over as one thing.
+// What to show, and when to show something else. Milkdrop picks a preset at
+// random and moves on by itself, so that is what this describes: a table of
+// presets, how long to hold one, and the seed the order comes from.
+//
+// One preset with holdSeconds 0 is the simple case -- that look, for the
+// whole show -- so a caller with nothing to choose between needs no special
+// case.
 typedef struct {
-    const SceneNode *root;
-    const SceneCamera *camera;
-    VisualKnobs visual;
-} ShowScene;
+    const ScenePreset *presets; // caller-owned, normally static
+    int count;                  // >= 1
+    // Seconds before moving on, after which the change waits for the next
+    // beat so it lands with the music. 0 never moves on by itself.
+    float holdSeconds;
+    unsigned seed; // the same seed gives the same order of presets
+} ShowPresets;
 
 // Runs until the source runs out or the viewer quits, rendering one frame per
 // turn through the pipeline and handing it to the sink. Returns false only if
 // the sink failed; running out of music is a complete show, not an error.
-bool Show_Run(Pipeline *pipeline, const ShowScene *scene,
+bool Show_Run(Pipeline *pipeline, const ShowPresets *presets,
               const FrameSource *source, const FrameSink *sink);
 
 #endif
