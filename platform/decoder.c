@@ -216,9 +216,7 @@ static uint32_t packed(float r, float g, float b) {
 
 // JPEG colour is brightness plus two colour-difference channels, at full
 // range (0..255 rather than broadcast's 16..235, which is what the J in
-// YUVJ means), and the two colour planes are stored at half resolution in
-// each direction -- the eye notices detail in brightness far more than in
-// colour. The coefficients are BT.601, the standard JPEG was defined
+// YUVJ means). The coefficients are BT.601, the standard JPEG was defined
 // against.
 static uint32_t from_yuv(int y, int u, int v) {
     float brightness = (float)y;
@@ -229,17 +227,35 @@ static uint32_t from_yuv(int y, int u, int v) {
                   brightness + 1.772f * blueDiff);
 }
 
-static bool convert_yuv420(const AVFrame *frame, uint32_t *out) {
+// How many pixels of the picture share one colour sample, as a shift: the
+// eye notices detail in brightness far more than in colour, so an encoder
+// may store the colour planes smaller than the brightness plane and the
+// decoder has to divide its coordinates to match. 4:2:0 halves both
+// directions (shift 1, 1) and 4:4:4 halves neither (0, 0) -- 4:4:4 is what
+// an encoder asked for quality, or for a picture with hard colour edges,
+// tends to produce, and it is common in the cover art of ripped albums.
+typedef struct {
+    int acrossShift, downShift;
+} ChromaSpread;
+
+static bool convert_yuv(const AVFrame *frame, ChromaSpread spread,
+                        uint32_t *out) {
     if (frame->data[0] == NULL || frame->data[1] == NULL ||
         frame->data[2] == NULL)
         return false;
 
     for (int y = 0; y < frame->height; y++) {
+        const uint8_t *bright = frame->data[0] + (size_t)y * frame->linesize[0];
+        int colourRow = y >> spread.downShift;
+        const uint8_t *blues =
+            frame->data[1] + (size_t)colourRow * frame->linesize[1];
+        const uint8_t *reds =
+            frame->data[2] + (size_t)colourRow * frame->linesize[2];
+
         for (int x = 0; x < frame->width; x++) {
-            int brightness = frame->data[0][y * frame->linesize[0] + x];
-            int blue = frame->data[1][(y / 2) * frame->linesize[1] + x / 2];
-            int red = frame->data[2][(y / 2) * frame->linesize[2] + x / 2];
-            out[y * frame->width + x] = from_yuv(brightness, blue, red);
+            int colourColumn = x >> spread.acrossShift;
+            out[y * frame->width + x] =
+                from_yuv(bright[x], blues[colourColumn], reds[colourColumn]);
         }
     }
     return true;
@@ -273,16 +289,24 @@ static bool convert_gray(const AVFrame *frame, uint32_t *out) {
     return true;
 }
 
-// The formats covers actually come in: JPEG (by far the most of them), PNG,
-// and the occasional greyscale. Anything else is refused out loud rather
-// than guessed at -- a wrong guess here would show as a picture in the wrong
-// colours, which is harder to understand than no picture at all.
+// The formats covers actually come in: JPEG at either chroma resolution (by
+// far the most of them), PNG, and the occasional greyscale. Anything else is
+// refused out loud rather than guessed at -- a wrong guess here would show as
+// a picture in the wrong colours, which is harder to understand than no
+// picture at all.
+//
+// The J and non-J pairs are treated alike because this conversion is
+// full-range either way: every cover met so far has been full-range, and a
+// studio-range one would come out slightly flat rather than wrong.
 static bool convert_frame(const char *filepath, const AVFrame *frame,
                           uint32_t *out) {
     switch (frame->format) {
     case AV_PIX_FMT_YUVJ420P:
     case AV_PIX_FMT_YUV420P:
-        return convert_yuv420(frame, out);
+        return convert_yuv(frame, (ChromaSpread){1, 1}, out);
+    case AV_PIX_FMT_YUVJ444P:
+    case AV_PIX_FMT_YUV444P:
+        return convert_yuv(frame, (ChromaSpread){0, 0}, out);
     case AV_PIX_FMT_RGB24:
         return convert_rgb24(frame, out);
     case AV_PIX_FMT_GRAY8:

@@ -119,6 +119,48 @@ static int should_read_the_cover_art(void) {
     return CHECK_RESULT();
 }
 
+// The other fixture's cover is 4:4:4 -- a colour sample per pixel rather
+// than one per 2x2 block -- and is deliberately two flat halves meeting on a
+// hard vertical edge at x = 8. That edge is what makes the test discriminate:
+// reading the colour planes as if they were half-width would fetch column 6's
+// colour for column 13, so the right-hand half would come out red. A flat
+// cover converts identically whichever spread is assumed and would prove
+// nothing.
+//
+// 16 x 8, so a swapped width and height is caught as well.
+enum { WIDE_WIDTH = 16, WIDE_HEIGHT = 8, WIDE_SPLIT = 8 };
+static const unsigned WARM_SIDE[3] = {0xCC, 0x33, 0x33};
+static const unsigned COOL_SIDE[3] = {0x33, 0x33, 0xCC};
+
+static int should_read_a_cover_with_a_colour_sample_per_pixel(void) {
+    uint32_t *pixels = NULL;
+    int width = 0, height = 0;
+    CHECK_AND_FAIL(Decoder_LoadCover("tests/fixtures/tone440_cover444.mp3",
+                                     &pixels, &width, &height));
+    CHECK_AND_FAIL(pixels != NULL);
+    CHECK_AND_FAIL(width == WIDE_WIDTH);
+    CHECK_AND_FAIL(height == WIDE_HEIGHT);
+
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            // One column either side of the edge is left out: the cosine
+            // transform rings there however finely the colour is stored, so
+            // asserting on it would measure JPEG rather than this code.
+            if (x == WIDE_SPLIT - 1 || x == WIDE_SPLIT)
+                continue;
+
+            const unsigned *side = x < WIDE_SPLIT ? WARM_SIDE : COOL_SIDE;
+            uint32_t colour = pixels[y * width + x];
+            CHECK_AND_FAIL(near_enough((colour >> 16) & 0xFFu, side[0]));
+            CHECK_AND_FAIL(near_enough((colour >> 8) & 0xFFu, side[1]));
+            CHECK_AND_FAIL(near_enough(colour & 0xFFu, side[2]));
+        }
+    }
+
+    free(pixels);
+    return CHECK_RESULT();
+}
+
 typedef struct {
     const char *name;
     const char *path;
@@ -170,6 +212,7 @@ int main(void) {
         {"a file that is not audio", "tests/octahedron.obj"},
     };
     CHECK_RUN(should_read_the_cover_art);
+    CHECK_RUN(should_read_a_cover_with_a_colour_sample_per_pixel);
     CHECK_EACH_CASE(coverless, should_report_no_cover);
     CHECK_RUN(should_still_decode_the_audio_of_a_track_with_a_cover);
     return CHECK_RESULT();
