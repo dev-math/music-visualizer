@@ -258,6 +258,58 @@ static int should_add_light_into_a_pixel(const additiveCase *c) {
     return CHECK_RESULT();
 }
 
+typedef struct {
+    const char *name;
+    Color under;
+    Color over;
+    int weight;
+    Color expected;
+} blendCase;
+
+static int should_blend_into_a_pixel(const blendCase *c) {
+    Framebuffer *fb = Framebuffer_Create(4, 3);
+    CHECK_AND_FAIL(fb != NULL);
+
+    Pixel at = {2, 1};
+    Framebuffer_PutPixel(fb, at, c->under);
+    Framebuffer_BlendPixel(fb, at, c->over, c->weight);
+
+    CHECK(Framebuffer_Pixels(fb)[1 * 4 + 2] == c->expected);
+    CHECK(Framebuffer_Pixels(fb)[1 * 4 + 1] == BLACK);
+    CHECK(Framebuffer_Pixels(fb)[1 * 4 + 3] == BLACK);
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// Blending leaves the depth buffer alone, like adding light does: a picture
+// laid over the frame is not a surface anything can be behind.
+static int should_blend_without_touching_the_depth(void) {
+    Framebuffer *fb = Framebuffer_Create(4, 3);
+    CHECK_AND_FAIL(fb != NULL);
+
+    Pixel at = {1, 1};
+    Framebuffer_Clear(fb, BLACK);
+    Framebuffer_BlendPixel(fb, at, RED, FRAMEBUFFER_OPAQUE);
+
+    CHECK(Framebuffer_PutPixelDepth(fb, at, 0.9f, GREEN));
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+static int should_abort_on_a_bad_blend_weight(void) {
+    Framebuffer *fb = Framebuffer_Create(4, 3);
+    CHECK_AND_FAIL(fb != NULL);
+
+    CHECK_ABORTS(Framebuffer_BlendPixel(fb, (Pixel){0, 0}, RED, -1));
+    CHECK_ABORTS(
+        Framebuffer_BlendPixel(fb, (Pixel){0, 0}, RED, FRAMEBUFFER_OPAQUE + 1));
+    CHECK_ABORTS(Framebuffer_BlendPixel(fb, (Pixel){-1, 0}, RED, 128));
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
 // Light does not care what is in front of it, and it leaves no depth behind
 // for the next triangle to be hidden by.
 static int should_ignore_depth_when_adding_light(void) {
@@ -321,6 +373,25 @@ int main(void) {
         {"adding nothing changes nothing", 0x336699, 0x000000, 0x336699},
     };
     CHECK_EACH_CASE(additives, should_add_light_into_a_pixel);
+
+    static const blendCase blend_cases[] = {
+        // A full weight has to give the colour back bit for bit, not
+        // 255/256 of it: this is the rounding case the gotchas record.
+        {"full weight replaces", 0x000000, 0xFFFFFF, FRAMEBUFFER_OPAQUE,
+         0xFFFFFF},
+        {"full weight on a colour", 0x112233, 0xFF8800, FRAMEBUFFER_OPAQUE,
+         0xFF8800},
+        {"no weight leaves it alone", 0x112233, 0xFF8800, 0, 0x112233},
+        {"half way between black and white", 0x000000, 0xFFFFFF,
+         FRAMEBUFFER_OPAQUE / 2, 0x808080},
+        // Channel by channel: a blend of the packed integers would bleed
+        // red into green and still look plausible.
+        {"red over blue stays out of green", 0x0000FF, 0xFF0000,
+         FRAMEBUFFER_OPAQUE / 2, 0x800080},
+    };
+    CHECK_EACH_CASE(blend_cases, should_blend_into_a_pixel);
+    CHECK_RUN(should_blend_without_touching_the_depth);
+    CHECK_RUN(should_abort_on_a_bad_blend_weight);
     CHECK_RUN(should_ignore_depth_when_adding_light);
     CHECK_RUN(should_abort_adding_outside_the_frame);
 

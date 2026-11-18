@@ -30,6 +30,19 @@ void Framebuffer_PutPixel(Framebuffer *fb, Pixel p, Color color);
 // afterwards still covers it. Out-of-bounds p is a caller bug and asserts.
 void Framebuffer_AddPixel(Framebuffer *fb, Pixel p, Color color);
 
+// Mixes color into the pixel that is already there: weight 0 leaves it
+// untouched, FRAMEBUFFER_OPAQUE replaces it, and in between is a blend. This
+// is drawing something partly see-through -- a picture fading in over the
+// frame -- where AddPixel above is drawing light.
+//
+// The weight is a whole number rather than a fraction because every channel
+// here is a byte and the whole mix stays in integers, and because a power of
+// two divides exactly: a weight of FRAMEBUFFER_OPAQUE gives the new colour
+// back bit for bit rather than 255/256 of it. Rounded, not truncated, for
+// the same reason. Out-of-bounds p is a caller bug and asserts.
+enum { FRAMEBUFFER_OPAQUE = 256 };
+void Framebuffer_BlendPixel(Framebuffer *fb, Pixel p, Color color, int weight);
+
 // Resets every pixel to color and every depth to INFINITY: call it once per
 // frame before drawing.
 void Framebuffer_Clear(Framebuffer *fb, Color color);

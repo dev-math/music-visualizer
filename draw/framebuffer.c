@@ -91,6 +91,33 @@ static Color add_saturating(Color under, Color light) {
     return sum;
 }
 
+// Each channel on its own, so a bright red can never bleed into green, and
+// rounded so that a full weight returns the colour exactly.
+static Color blended(Color under, Color over, int weight) {
+    Color mixed = 0;
+    for (int shift = 0; shift <= 16; shift += 8) {
+        unsigned below = (under >> shift) & 0xFFu;
+        unsigned above = (over >> shift) & 0xFFu;
+        unsigned channel = (below * (unsigned)(FRAMEBUFFER_OPAQUE - weight) +
+                            above * (unsigned)weight + FRAMEBUFFER_OPAQUE / 2) /
+                           FRAMEBUFFER_OPAQUE;
+        mixed |= (Color)(channel > 0xFFu ? 0xFFu : channel) << shift;
+    }
+    return mixed;
+}
+
+void Framebuffer_BlendPixel(Framebuffer *fb, Pixel p, Color color, int weight) {
+    assert(fb != NULL && fb->pixels != NULL);
+    assert(p.x >= 0 && p.y >= 0 && p.x < fb->width && p.y < fb->height);
+    assert(weight >= 0 && weight <= FRAMEBUFFER_OPAQUE);
+
+    if (weight == 0)
+        return;
+
+    int index = p.y * fb->width + p.x;
+    fb->pixels[index] = blended(fb->pixels[index], color, weight);
+}
+
 void Framebuffer_AddPixel(Framebuffer *fb, Pixel p, Color color) {
     assert(fb != NULL && fb->pixels != NULL);
     assert(p.x >= 0 && p.y >= 0 && p.x < fb->width && p.y < fb->height);
