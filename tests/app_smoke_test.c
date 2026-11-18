@@ -173,6 +173,13 @@ int main(void) {
         {.name = "--model with no path", .first = "--model"},
         {.name = "a track that cannot be decoded", .first = "no-such-file.mp3"},
         {.name = "two tracks", .first = "one.mp3", .second = "two.mp3"},
+        {.name = "--mpd with nowhere to look", .first = "--mpd"},
+        {.name = "--library on its own",
+         .first = "--library",
+         .second = "/music"},
+        {.name = "--mpd and a track of its own",
+         .first = "--mpd",
+         .second = "track.mp3"},
     };
     CHECK_EACH_CASE(refused, should_refuse_the_arguments);
     return CHECK_RESULT();

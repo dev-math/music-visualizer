@@ -1,3 +1,4 @@
+#include "app/follow.h"
 #include "app/show.h"
 #include "core/features.h"
 #include "core/pipeline.h"
@@ -7,12 +8,14 @@
 #include "mesh/model.h"
 #include "platform/clock.h"
 #include "platform/decoder.h"
+#include "platform/mpd.h"
 #include "platform/speaker.h"
 #include "platform/window.h"
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // The wiring: this file turns command-line arguments into one source of
@@ -175,11 +178,50 @@ static bool window_present(void *state, const Framebuffer *fb,
 typedef struct {
     const char *track;     // NULL runs the idle animation
     const char *modelPath; // NULL draws the scene without a mesh
+    bool followMpd;        // take the music from mpd instead of playing it
+    const char *library;   // the directory mpd's paths are relative to
 } Options;
 
 static void print_usage(const char *program) {
-    fprintf(stderr, "ERROR: usage %s [track.mp3] [--model file.obj]\n",
-            program);
+    fprintf(stderr,
+            "ERROR: usage %s [track.mp3] [--model file.obj]\n"
+            "            %s --mpd --library DIR [--model file.obj]\n"
+            "  --mpd follows mpd's playback (MPD_HOST, MPD_PORT; default "
+            "127.0.0.1:6600)\n",
+            program, program);
+}
+
+// mpd's own environment variables, so this behaves like every other mpd
+// client on the machine.
+static const char *mpd_host(void) {
+    const char *host = getenv("MPD_HOST");
+    return host != NULL && host[0] != '\0' ? host : "127.0.0.1";
+}
+
+static bool mpd_port(int *outPort) {
+    *outPort = 6600;
+    const char *text = getenv("MPD_PORT");
+    if (text == NULL || text[0] == '\0')
+        return true;
+
+    char *end = NULL;
+    long parsed = strtol(text, &end, 10);
+    if (*end != '\0' || parsed <= 0 || parsed > 65535) {
+        fprintf(stderr, "ERROR: MPD_PORT is not a port number: \"%s\"\n", text);
+        return false;
+    }
+    *outPort = (int)parsed;
+    return true;
+}
+
+// Reads the path that follows a flag and moves the index past it.
+static bool take_path(int argc, char **argv, int *index, const char **outPath) {
+    if (*index + 1 >= argc) {
+        fprintf(stderr, "ERROR: %s needs a path\n", argv[*index]);
+        return false;
+    }
+    *outPath = argv[++(*index)];
+    return true;
 }
 
 // One positional argument, the track, plus flags. An unknown flag, a flag
@@ -189,11 +231,13 @@ static bool parse_options(int argc, char **argv, Options *outOptions) {
     for (int i = 1; i < argc; i++) {
         const char *argument = argv[i];
         if (strcmp(argument, "--model") == 0) {
-            if (i + 1 >= argc) {
-                fprintf(stderr, "ERROR: --model needs a path\n");
+            if (!take_path(argc, argv, &i, &outOptions->modelPath))
                 return false;
-            }
-            outOptions->modelPath = argv[++i];
+        } else if (strcmp(argument, "--library") == 0) {
+            if (!take_path(argc, argv, &i, &outOptions->library))
+                return false;
+        } else if (strcmp(argument, "--mpd") == 0) {
+            outOptions->followMpd = true;
         } else if (argument[0] == '-') {
             fprintf(stderr, "ERROR: unknown option %s\n", argument);
             return false;
@@ -204,6 +248,28 @@ static bool parse_options(int argc, char **argv, Options *outOptions) {
         } else {
             outOptions->track = argument;
         }
+    }
+    return true;
+}
+
+// Flags that contradict each other are refused rather than quietly resolved,
+// so a command line never means something other than what it says.
+static bool options_are_consistent(const Options *options) {
+    if (options->followMpd && options->library == NULL) {
+        fprintf(stderr, "ERROR: --mpd needs --library DIR, the directory mpd "
+                        "plays from\n");
+        return false;
+    }
+    if (options->library != NULL && !options->followMpd) {
+        fprintf(stderr, "ERROR: --library only means something with --mpd\n");
+        return false;
+    }
+    if (options->followMpd && options->track != NULL) {
+        fprintf(stderr,
+                "ERROR: --mpd follows mpd's own playback, so it takes no "
+                "track (%s)\n",
+                options->track);
+        return false;
     }
     return true;
 }
@@ -231,44 +297,58 @@ static bool open_playback(const Options *options, Playback *playback) {
     return true;
 }
 
-static bool run_show(Pipeline *pipeline, Playback *playback,
-                     const Model *model) {
-    FrameSource source = {
+static FrameSource playback_source(Playback *playback) {
+    FrameClock_Start(&playback->clock, Clock_Seconds());
+    return (FrameSource){
         .name = "track", .Next = playback_next, .state = playback};
+}
+
+static bool open_output(Pipeline **outPipeline) {
+    int effectCount = 0;
+    const Plugin *const *effects = Effects_Default(&effectCount);
+    *outPipeline =
+        Pipeline_Create(FRAME_WIDTH, FRAME_HEIGHT, effects, effectCount);
+    return *outPipeline != NULL &&
+           Window_Open("cg-project", FRAME_WIDTH, FRAME_HEIGHT, WINDOW_SCALE);
+}
+
+static bool run_show(Pipeline *pipeline, FrameSource source,
+                     const Model *model) {
     FrameSink sink = {
         .name = "window", .Present = window_present, .state = NULL};
-
-    FrameClock_Start(&playback->clock, Clock_Seconds());
     return Show_Run(pipeline, build_scene(model), &CAMERA, &source, &sink);
 }
 
 int main(int argc, char **argv) {
     Options options = {0};
-    if (!parse_options(argc, argv, &options)) {
+    if (!parse_options(argc, argv, &options) ||
+        !options_are_consistent(&options)) {
         print_usage(argv[0]);
         return -1;
     }
 
+    int port = 0;
     Model model = {0};
     Playback playback = {0};
+    Follow *follow = NULL;
     Pipeline *pipeline = NULL;
-    bool ok =
-        load_model(&options, &model) && open_playback(&options, &playback);
 
-    if (ok) {
-        int effectCount = 0;
-        const Plugin *const *effects = Effects_Default(&effectCount);
-        pipeline =
-            Pipeline_Create(FRAME_WIDTH, FRAME_HEIGHT, effects, effectCount);
-        ok = pipeline != NULL &&
-             Window_Open("cg-project", FRAME_WIDTH, FRAME_HEIGHT, WINDOW_SCALE);
+    bool ok = mpd_port(&port) && load_model(&options, &model) &&
+              open_playback(&options, &playback) && open_output(&pipeline);
+    if (ok && options.followMpd) {
+        follow = Follow_Create(mpd_host(), port, options.library);
+        ok = follow != NULL;
     }
-    if (ok)
-        ok = run_show(pipeline, &playback,
+    if (ok) {
+        FrameSource source = options.followMpd ? Follow_Source(follow)
+                                               : playback_source(&playback);
+        ok = run_show(pipeline, source,
                       options.modelPath != NULL ? &model : NULL);
+    }
 
     Speaker_Close();
     Window_Close();
+    Follow_Destroy(follow);
     Pipeline_Destroy(pipeline);
     AudioTrack_Destroy(&playback.track);
     Model_Destroy(&model);
