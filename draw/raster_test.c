@@ -366,7 +366,7 @@ static int should_abort_filled_triangle_outside(const triangleTestCases *tc) {
 static const Color GREEN = 0x00FF00;
 
 static Vertex at_depth(Pixel p, float depth) {
-    Vertex v = {p, depth};
+    Vertex v = {p, depth, VERTEX_UNSHADED};
     return v;
 }
 
@@ -486,6 +486,70 @@ should_clip_a_perimeter_that_leaves_the_frame(const triangleTestCases *tc) {
     Draw_TrianglePerimeterClipped(fb, tc->p0, tc->p1, tc->p2, RED);
 
     CHECK(count_pixels_with_color(fb, RED) > 0);
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+static Vertex lit(Pixel p, float shade) {
+    Vertex v = {p, 0.5f, shade};
+    return v;
+}
+
+// Gouraud shading: the brightness is worked out per corner and blended
+// across the face. Each corner has to come out at its own shade and the
+// middle at the average of the three -- a flat tone per triangle, which is
+// what the renderer did before, would pass a test that only looked at one
+// pixel.
+static int should_blend_the_shade_across_the_triangle(void) {
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    // A right-angled triangle with one corner dark and two at full.
+    Pixel dark = {2, 2}, brightA = {13, 2}, brightB = {2, 10};
+    Draw_FilledTriangleDepth(fb, lit(dark, 0.0f), lit(brightA, 1.0f),
+                             lit(brightB, 1.0f), RED);
+    dump_image(fb);
+
+    // Each corner carries its own shade.
+    CHECK(pixel_at(fb, dark.x, dark.y) == 0x000000);
+    CHECK(pixel_at(fb, brightA.x, brightA.y) == RED);
+    CHECK(pixel_at(fb, brightB.x, brightB.y) == RED);
+
+    // And between them it is graded, not stepped: along the edge from the
+    // dark corner to a bright one, red never falls as it goes.
+    unsigned previous = 0;
+    for (int x = dark.x; x <= brightA.x; x++) {
+        unsigned red = (pixel_at(fb, x, dark.y) >> 16) & 0xFFu;
+        CHECK_AND_FAIL(red >= previous);
+        previous = red;
+    }
+    CHECK(previous == 0xFFu);
+
+    // Something in the middle of that edge is genuinely in between, so the
+    // gradient is not just two flat halves.
+    unsigned middle =
+        (pixel_at(fb, (dark.x + brightA.x) / 2, dark.y) >> 16) & 0xFFu;
+    CHECK(middle > 0x20u && middle < 0xE0u);
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// A triangle whose corners are all unshaded has to come out exactly as the
+// colour it was given: that is the path surfaces and waveforms take, and it
+// skips the per-pixel shading altogether.
+static int should_leave_an_unshaded_triangle_at_full_colour(void) {
+    Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    Draw_FilledTriangleDepth(fb, at_depth((Pixel){2, 2}, 0.5f),
+                             at_depth((Pixel){13, 2}, 0.5f),
+                             at_depth((Pixel){2, 10}, 0.5f), RED);
+
+    CHECK(count_pixels_with_color(fb, RED) > 0);
+    for (int index = 0; index < TEST_WIDTH * TEST_HEIGHT; index++)
+        CHECK_AND_FAIL(fb->pixels[index] == RED || fb->pixels[index] == BLACK);
+
     Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
@@ -888,6 +952,8 @@ int main(void) {
                     should_draw_nothing_for_a_depth_triangle_outside);
 
     CHECK_RUN(should_interpolate_depth_across_the_triangle);
+    CHECK_RUN(should_blend_the_shade_across_the_triangle);
+    CHECK_RUN(should_leave_an_unshaded_triangle_at_full_colour);
 
     static const clippedLineTestCases clipped_lines[] = {
         {"wholly inside", {1, 1}, {5, 1}, 5},

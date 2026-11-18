@@ -134,7 +134,7 @@ static bool project(Mat4 transform, Vector3f point, int width, int height,
     if (!(fabsf(x) < WIDEST_PIXEL) || !(fabsf(y) < WIDEST_PIXEL))
         return false;
 
-    Vertex vertex = {{(int)x, (int)y}, clip.z / w};
+    Vertex vertex = {{(int)x, (int)y}, clip.z / w, VERTEX_UNSHADED};
     *out = vertex;
     return true;
 }

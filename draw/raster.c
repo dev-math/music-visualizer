@@ -219,6 +219,21 @@ static inline int max3(int a, int b, int c) {
     return largest > c ? largest : c;
 }
 
+// The colour at `shade` of its full brightness, each channel rounded rather
+// than truncated so a shade of 1 gives the colour back exactly.
+static inline Color shaded(Color color, float shade) {
+    if (shade <= 0.0f)
+        return 0;
+
+    Color result = 0;
+    for (int shift = 0; shift <= 16; shift += 8) {
+        unsigned channel = (color >> shift) & 0xFFu;
+        unsigned lit = (unsigned)((float)channel * shade + 0.5f);
+        result |= (Color)(lit > 0xFFu ? 0xFFu : lit) << shift;
+    }
+    return result;
+}
+
 static inline int clamped(int value, int lowest, int highest) {
     if (value < lowest)
         return lowest;
@@ -248,6 +263,9 @@ void Draw_FilledTriangleDepth(Framebuffer *fb, Vertex v0, Vertex v1, Vertex v2,
     // the rows and columns outside the frame leaves exactly the visible part
     // of the triangle and every write lands in bounds. No new corners, and
     // nothing to interpolate along a cut edge.
+    bool flat = v0.shade == VERTEX_UNSHADED && v1.shade == VERTEX_UNSHADED &&
+                v2.shade == VERTEX_UNSHADED;
+
     int minX = clamped(min3(v0.position.x, v1.position.x, v2.position.x), 0,
                        fb->width - 1);
     int maxX = clamped(max3(v0.position.x, v1.position.x, v2.position.x), 0,
@@ -268,7 +286,16 @@ void Draw_FilledTriangleDepth(Framebuffer *fb, Vertex v0, Vertex v1, Vertex v2,
 
             float depth =
                 (w0 * v0.depth + w1 * v1.depth + w2 * v2.depth) / (float)area;
-            Framebuffer_PutPixelDepth(fb, p, depth, color);
+            // Interpolated with the same weights as the depth, and skipped
+            // altogether when no corner is shaded -- surfaces and waveforms
+            // never are, and this is the inner loop of the whole renderer.
+            Color lit = color;
+            if (!flat) {
+                float shade = (w0 * v0.shade + w1 * v1.shade + w2 * v2.shade) /
+                              (float)area;
+                lit = shaded(color, shade);
+            }
+            Framebuffer_PutPixelDepth(fb, p, depth, lit);
         }
     }
 }

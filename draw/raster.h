@@ -4,11 +4,23 @@
 #include "draw/framebuffer.h"
 
 // A triangle corner ready to be rasterised: where it lands on the screen,
-// plus how far away it is. Smaller depth is nearer the camera.
+// how far away it is, and how brightly lit it is. Smaller depth is nearer
+// the camera.
+//
+// `shade` scales the triangle's colour at that corner and is interpolated
+// across the face, which is Gouraud shading: brightness worked out per
+// corner and blended between them, so a curved surface shades smoothly
+// instead of showing a flat tone per facet. 1 is the colour as given, 0 is
+// black. Use VERTEX_UNSHADED rather than leaving it zero -- a corner nobody
+// lit should be at full brightness, not black.
 typedef struct {
     Pixel position;
     float depth;
+    float shade;
 } Vertex;
+
+// What to put in `shade` when nothing is lighting the triangle.
+#define VERTEX_UNSHADED 1.0f
 
 // Whether a draw replaces the pixel it lands on or adds light into it.
 // Adding is Milkdrop's additive mode: overlapping sparks and waveforms grow
@@ -30,8 +42,9 @@ void Draw_FilledTriangle(Framebuffer *fb, Pixel p0, Pixel p1, Pixel p2,
 // Fills the triangle with the z-buffer on: each pixel is drawn only where
 // this surface is nearer than whatever was drawn before, so faces may be
 // passed in any order. Depth is interpolated across the triangle from the
-// three corners. Covers the same pixels as Draw_FilledTriangle but walks a
-// bounding box with barycentric coordinates instead of scanlines. A
+// three corners, as is each corner's shade. Covers the same pixels as
+// Draw_FilledTriangle but walks a bounding box with barycentric coordinates
+// instead of scanlines. A
 // zero-area (degenerate) triangle draws nothing.
 //
 // Unlike the three above, corners outside fb are fine: the triangle is
