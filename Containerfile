@@ -7,6 +7,7 @@ RUN apt-get update \
         ca-certificates \
         curl \
         clang-format \
+        ffmpeg \
         gdb \
         git \
         libavcodec-dev \
