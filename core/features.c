@@ -155,6 +155,24 @@ void FeatureTracker_Init(FeatureTracker *tracker) {
     *tracker = (FeatureTracker){0};
 }
 
+// Only the bins the app's own window has: a longer window is measured in
+// full for the band energies, and the extra detail is of no use to anything
+// drawing it.
+static void remember_spectrum(FeatureTracker *tracker, const float *magnitudes,
+                              int bins) {
+    int kept = bins < FEATURES_WINDOW / 2 ? bins : FEATURES_WINDOW / 2;
+    for (int bin = 0; bin < kept; bin++)
+        tracker->spectrum[bin] = magnitudes[bin];
+    tracker->spectrumBins = kept;
+}
+
+const float *FeatureTracker_Spectrum(const FeatureTracker *tracker,
+                                     int *outCount) {
+    assert(tracker != NULL && outCount != NULL);
+    *outCount = tracker->spectrumBins;
+    return tracker->spectrum;
+}
+
 AudioFeatures FeatureTracker_Update(FeatureTracker *tracker,
                                     const float *window, int count,
                                     int sampleRate) {
@@ -162,6 +180,7 @@ AudioFeatures FeatureTracker_Update(FeatureTracker *tracker,
 
     float magnitudes[FEATURES_MAX_WINDOW / 2];
     Features_Spectrum(window, count, magnitudes);
+    remember_spectrum(tracker, magnitudes, count / 2);
 
     float bassEnergy =
         band_energy(magnitudes, count, sampleRate, BASS_LOW_HZ, BASS_HIGH_HZ);

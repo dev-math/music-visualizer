@@ -37,10 +37,16 @@ bool Show_Run(Pipeline *pipeline, const SceneNode *root,
     assert(source != NULL && source->Next != NULL);
     assert(sink != NULL && sink->Present != NULL);
 
-    FrameParams params = {0};
     bool wireframe = false;
 
-    while (source->Next(source->state, &params)) {
+    while (true) {
+        // Declared inside the loop, so a source that pointed at a window of
+        // samples last frame cannot leave that pointer behind for the next
+        // frame to draw from.
+        FrameParams params = {0};
+        if (!source->Next(source->state, &params))
+            return true;
+
         // The source says what the music is doing; what the viewer has asked
         // for on top of that is the loop's own business.
         params.wireframe = wireframe;
@@ -55,5 +61,4 @@ bool Show_Run(Pipeline *pipeline, const SceneNode *root,
         if (input.toggleWireframe)
             wireframe = !wireframe;
     }
-    return true;
 }

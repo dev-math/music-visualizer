@@ -1,6 +1,7 @@
 #include "app/follow.h"
 
 #include "core/features.h"
+#include "core/scene.h"
 #include "platform/clock.h"
 #include "platform/decoder.h"
 #include "platform/mpd.h"
@@ -107,17 +108,22 @@ static double cursor_seconds(const Follow *follow, double now) {
     return follow->status.elapsed + (now - follow->statusAt);
 }
 
-static AudioFeatures measure(Follow *follow, double now, float seconds) {
-    if (follow->status.state == MPD_STOPPED || follow->track.sampleCount == 0)
-        return Features_Idle(seconds);
+static void measure(Follow *follow, double now, FrameParams *outParams) {
+    if (follow->status.state == MPD_STOPPED || follow->track.sampleCount == 0) {
+        outParams->audio = Features_Idle(outParams->seconds);
+        return;
+    }
 
     double at = cursor_seconds(follow, now) * follow->track.sampleRate;
-    if (at < 0.0 || at + FEATURES_WINDOW > follow->track.sampleCount)
-        return Features_Idle(seconds);
+    if (at < 0.0 || at + FEATURES_WINDOW > follow->track.sampleCount) {
+        outParams->audio = Features_Idle(outParams->seconds);
+        return;
+    }
 
-    return FeatureTracker_Update(&follow->tracker,
-                                 follow->track.samples + (int)at,
-                                 FEATURES_WINDOW, follow->track.sampleRate);
+    const float *window = follow->track.samples + (int)at;
+    outParams->audio = FeatureTracker_Update(
+        &follow->tracker, window, FEATURES_WINDOW, follow->track.sampleRate);
+    FrameParams_SetMusic(outParams, window, FEATURES_WINDOW, &follow->tracker);
 }
 
 static bool follow_next(void *state, FrameParams *outParams) {
@@ -133,7 +139,7 @@ static bool follow_next(void *state, FrameParams *outParams) {
     if (now >= follow->nextPollAt)
         poll_mpd(follow, now);
 
-    outParams->audio = measure(follow, now, outParams->seconds);
+    measure(follow, now, outParams);
     return true;
 }
 

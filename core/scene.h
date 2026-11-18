@@ -3,6 +3,7 @@
 
 #include "core/features.h"
 #include "draw/framebuffer.h"
+#include "draw/raster.h"
 #include "math/mat4.h"
 #include "mesh/model.h"
 #include <stdbool.h>
@@ -18,7 +19,22 @@ typedef struct {
     float seconds;
     AudioFeatures audio;
     bool wireframe; // outlines instead of filled faces, for debugging shapes
+
+    // The music itself, for a scene that draws the sound rather than only
+    // reacting to three numbers about it: the window the features were
+    // measured from, and the spectrum of that window. Both are NULL when
+    // there is no track, so anything reading them must cope with that.
+    const float *samples;
+    int sampleCount;
+    const float *spectrum;
+    int spectrumCount;
 } FrameParams;
+
+// Hands the scene the music the features were just measured from. A scene
+// that only reacts to the band energies never needs this; one that draws a
+// waveform or a spectrum does.
+void FrameParams_SetMusic(FrameParams *params, const float *window, int count,
+                          const FeatureTracker *tracker);
 
 // Where a node sits this frame: its resting pose with the bindings applied.
 typedef struct {
@@ -70,10 +86,17 @@ typedef struct {
 } SceneBinding;
 
 typedef enum {
-    SCENE_NODE_GROUP,   // nothing of its own: a transform its children inherit
-    SCENE_NODE_MODEL,   // a mesh loaded from an OBJ file
-    SCENE_NODE_SURFACE, // geometry computed by a function
+    SCENE_NODE_GROUP,    // nothing of its own: a transform its children inherit
+    SCENE_NODE_MODEL,    // a mesh loaded from an OBJ file
+    SCENE_NODE_SURFACE,  // geometry computed by a function
+    SCENE_NODE_WAVEFORM, // a strip of points taken from the music
 } SceneNodeKind;
+
+// Which numbers a waveform node walks along.
+typedef enum {
+    SCENE_WAVE_SAMPLES,  // the window itself: the shape of the sound
+    SCENE_WAVE_SPECTRUM, // its magnitudes: the shape of its frequencies
+} SceneWaveSource;
 
 // A point on a parametric surface. u and v run 0..1 across the grid, and the
 // music is in scope, so the shape itself can move:
@@ -85,6 +108,17 @@ typedef enum {
 //     }
 typedef Vector3f (*SurfaceFunction)(float u, float v,
                                     const FrameParams *params);
+
+// A point on a waveform. t runs 0..1 along the strip and value is the sample
+// (or magnitude) there, so where the sound goes is the function's choice --
+// across the screen, around a circle, out along a radius:
+//
+//     static Vector3f ribbon(float t, float value, const FrameParams *p) {
+//         (void)p;
+//         return (Vector3f){t * 2.0f - 1.0f, value * 0.8f, 0.0f};
+//     }
+typedef Vector3f (*WaveFunction)(float t, float value,
+                                 const FrameParams *params);
 
 typedef struct SceneNode SceneNode;
 struct SceneNode {
@@ -103,6 +137,12 @@ struct SceneNode {
     int surfaceColumns;      // cells across the u direction, >= 1
     int surfaceRows;         // cells across the v direction, >= 1
     Color color;             // SCENE_NODE_SURFACE; models use their palette
+
+    WaveFunction wave;          // SCENE_NODE_WAVEFORM, must not be NULL
+    SceneWaveSource waveSource; // samples or spectrum
+    int wavePoints;             // points along the strip, >= 2
+    int dotSize;                // 0 joins the points, >= 1 draws dots
+    DrawBlend blend;            // replace the pixels, or add light into them
 
     const SceneNode *children;
     int childCount;

@@ -350,6 +350,190 @@ static int should_bind_the_camera(const CameraCase *tc) {
     return CHECK_RESULT();
 }
 
+// A waveform stretched across the middle of clip space: t runs the full
+// width and the value is ignored, so the strip lands on one known row.
+static Vector3f flat_ribbon(float t, float value, const FrameParams *params) {
+    (void)value;
+    (void)params;
+    return (Vector3f){t * 2.0f - 1.0f, 0.0f, 0.0f};
+}
+
+// The same, but the value decides the height: this is what makes it a
+// picture of the sound.
+static Vector3f sounding_ribbon(float t, float value,
+                                const FrameParams *params) {
+    (void)params;
+    return (Vector3f){t * 2.0f - 1.0f, value, 0.0f};
+}
+
+// Twice as wide as clip space, so most of it is off the frame.
+static Vector3f overhanging_ribbon(float t, float value,
+                                   const FrameParams *params) {
+    (void)value;
+    (void)params;
+    return (Vector3f){t * 4.0f - 2.0f, 0.0f, 0.0f};
+}
+
+static SceneNode waveform_node(WaveFunction wave, int points) {
+    return (SceneNode){.name = "wave",
+                       .kind = SCENE_NODE_WAVEFORM,
+                       .rest = SCENE_POSE_REST,
+                       .wave = wave,
+                       .wavePoints = points,
+                       .color = RED};
+}
+
+static int should_draw_a_waveform_across_the_frame(void) {
+    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    float samples[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    FrameParams params = {.samples = samples, .sampleCount = 4};
+    SceneNode node = waveform_node(flat_ribbon, 2);
+
+    Framebuffer_Clear(fb, BLACK);
+    Scene_Render(fb, &node, identity_view(), &params);
+
+    // One unbroken row, and nothing anywhere else. The row is where the
+    // projection puts y = 0, which is (HEIGHT - 1) / 2 rounded down.
+    int row = (int)((HEIGHT - 1) / 2.0f);
+    int onRow = 0;
+    for (int x = 0; x < WIDTH; x++)
+        onRow += Framebuffer_Pixels(fb)[row * WIDTH + x] == RED;
+
+    CHECK(onRow == WIDTH);
+    CHECK(count_pixels(fb, RED) == WIDTH);
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// With no track there is no window of samples: the node draws nothing
+// instead of reading from a null pointer.
+static int should_draw_nothing_without_music(void) {
+    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    FrameParams params = {0};
+    SceneNode node = waveform_node(flat_ribbon, 8);
+
+    Framebuffer_Clear(fb, BLACK);
+    Scene_Render(fb, &node, identity_view(), &params);
+    CHECK(count_pixels(fb, RED) == 0);
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// Samples and spectrum are different numbers, and a node asking for one must
+// not get the other: here they would land on different rows.
+static int should_walk_the_source_it_was_asked_for(void) {
+    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    float samples[4] = {-0.5f, -0.5f, -0.5f, -0.5f};
+    float spectrum[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+    FrameParams params = {.samples = samples,
+                          .sampleCount = 4,
+                          .spectrum = spectrum,
+                          .spectrumCount = 4};
+
+    int rowOfHalfUp = (int)((1.0f - 0.5f) * (HEIGHT - 1) / 2.0f);
+    int rowOfHalfDown = (int)((1.0f + 0.5f) * (HEIGHT - 1) / 2.0f);
+
+    SceneNode node = waveform_node(sounding_ribbon, 2);
+    node.waveSource = SCENE_WAVE_SPECTRUM;
+    Framebuffer_Clear(fb, BLACK);
+    Scene_Render(fb, &node, identity_view(), &params);
+    CHECK(Framebuffer_Pixels(fb)[rowOfHalfUp * WIDTH + WIDTH / 2] == RED);
+
+    node.waveSource = SCENE_WAVE_SAMPLES;
+    Framebuffer_Clear(fb, BLACK);
+    Scene_Render(fb, &node, identity_view(), &params);
+    CHECK(Framebuffer_Pixels(fb)[rowOfHalfDown * WIDTH + WIDTH / 2] == RED);
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// Dots instead of a line: one pixel per point, not a joined strip.
+static int should_draw_dots_when_asked(void) {
+    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    float samples[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    FrameParams params = {.samples = samples, .sampleCount = 4};
+    SceneNode node = waveform_node(flat_ribbon, 4);
+    node.dotSize = 1;
+
+    Framebuffer_Clear(fb, BLACK);
+    Scene_Render(fb, &node, identity_view(), &params);
+    CHECK(count_pixels(fb, RED) == 4);
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// Drawn additively, a waveform crossing itself gets brighter rather than one
+// pass simply replacing the other.
+static int should_add_light_along_a_waveform(void) {
+    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    float samples[2] = {0.0f, 0.0f};
+    FrameParams params = {.samples = samples, .sampleCount = 2};
+    SceneNode node = waveform_node(flat_ribbon, 2);
+    node.color = 0x404040;
+    node.blend = DRAW_ADD;
+
+    Framebuffer_Clear(fb, BLACK);
+    Scene_Render(fb, &node, identity_view(), &params);
+    Scene_Render(fb, &node, identity_view(), &params);
+    CHECK(count_pixels(fb, 0x808080) == WIDTH);
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// A waveform wider than the frame is normal -- Milkdrop's waves run off the
+// edge -- so it is clipped, not dropped the way a triangle would be.
+static int should_let_a_waveform_leave_the_frame(void) {
+    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    float samples[2] = {0.0f, 0.0f};
+    FrameParams params = {.samples = samples, .sampleCount = 2};
+    SceneNode node = waveform_node(overhanging_ribbon, 2);
+
+    Framebuffer_Clear(fb, BLACK);
+    Scene_Render(fb, &node, identity_view(), &params);
+    CHECK(count_pixels(fb, RED) == WIDTH);
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+static int should_hand_the_scene_the_music_it_measured(void) {
+    float window[FEATURES_WINDOW];
+    for (int i = 0; i < FEATURES_WINDOW; i++)
+        window[i] = 0.1f;
+
+    FeatureTracker tracker;
+    FeatureTracker_Init(&tracker);
+    FeatureTracker_Update(&tracker, window, FEATURES_WINDOW, 44100);
+
+    FrameParams params = {0};
+    FrameParams_SetMusic(&params, window, FEATURES_WINDOW, &tracker);
+
+    CHECK(params.samples == window);
+    CHECK(params.sampleCount == FEATURES_WINDOW);
+    CHECK(params.spectrumCount == FEATURES_WINDOW / 2);
+
+    int bins = 0;
+    CHECK(params.spectrum == FeatureTracker_Spectrum(&tracker, &bins));
+    return CHECK_RESULT();
+}
+
 int main(void) {
     static const BindingCase bindings[] = {
         {.name = "bass swells every axis",
@@ -425,5 +609,13 @@ int main(void) {
     CHECK_RUN(should_let_the_music_reshape_a_surface);
     CHECK_RUN(should_abort_on_a_malformed_node);
     CHECK_EACH_CASE(cameras, should_bind_the_camera);
+    CHECK_RUN(should_hand_the_scene_the_music_it_measured);
+    CHECK_RUN(should_draw_a_waveform_across_the_frame);
+    CHECK_RUN(should_draw_nothing_without_music);
+    CHECK_RUN(should_walk_the_source_it_was_asked_for);
+    CHECK_RUN(should_draw_dots_when_asked);
+    CHECK_RUN(should_add_light_along_a_waveform);
+    CHECK_RUN(should_let_a_waveform_leave_the_frame);
+
     return CHECK_RESULT();
 }

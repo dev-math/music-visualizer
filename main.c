@@ -145,9 +145,11 @@ static bool listen(Playback *playback, FrameParams *params) {
     if (played + FEATURES_WINDOW > playback->track.sampleCount)
         return false;
 
-    params->audio = FeatureTracker_Update(
-        &playback->tracker, playback->track.samples + played, FEATURES_WINDOW,
-        playback->track.sampleRate);
+    const float *window = playback->track.samples + played;
+    params->audio =
+        FeatureTracker_Update(&playback->tracker, window, FEATURES_WINDOW,
+                              playback->track.sampleRate);
+    FrameParams_SetMusic(params, window, FEATURES_WINDOW, &playback->tracker);
     return true;
 }
 

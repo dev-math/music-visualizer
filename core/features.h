@@ -36,6 +36,10 @@ typedef struct {
     int historyCount;
     float bass, mid, treble;
     bool wasOverThreshold;
+    // The spectrum of the window last measured, kept so a scene can draw it
+    // without paying for a second FFT over the same samples.
+    float spectrum[FEATURES_WINDOW / 2];
+    int spectrumBins;
 } FeatureTracker;
 
 void FeatureTracker_Init(FeatureTracker *tracker);
@@ -45,6 +49,14 @@ void FeatureTracker_Init(FeatureTracker *tracker);
 AudioFeatures FeatureTracker_Update(FeatureTracker *tracker,
                                     const float *window, int count,
                                     int sampleRate);
+
+// The magnitudes the tracker measured on its last Update: *outCount values,
+// bin k covering k * sampleRate / FEATURES_WINDOW Hz, valid until the next
+// Update. The count is 0 before the first one. A window longer than
+// FEATURES_WINDOW is measured in full but only its first FEATURES_WINDOW / 2
+// bins are kept, which is every bin the app's own window has.
+const float *FeatureTracker_Spectrum(const FeatureTracker *tracker,
+                                     int *outCount);
 
 // Magnitude spectrum of one window: outMagnitudes receives count / 2 values,
 // where bin k covers frequency k * sampleRate / count. A Hann window is

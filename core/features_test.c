@@ -235,6 +235,33 @@ static int should_animate_without_music(void) {
     return CHECK_RESULT();
 }
 
+// A scene that wants to draw the spectrum should not pay for a second FFT
+// over the same samples, so the tracker keeps the one it just used.
+static int should_keep_the_spectrum_it_measured(void) {
+    float window[FEATURES_WINDOW];
+    fill_sine(window, FEATURES_WINDOW, 440.0f, 1.0f);
+
+    FeatureTracker tracker;
+    FeatureTracker_Init(&tracker);
+
+    int before = -1;
+    CHECK(FeatureTracker_Spectrum(&tracker, &before) != NULL);
+    CHECK(before == 0); // nothing measured yet
+
+    FeatureTracker_Update(&tracker, window, FEATURES_WINDOW, RATE);
+
+    int count = 0;
+    const float *kept = FeatureTracker_Spectrum(&tracker, &count);
+    CHECK_AND_FAIL(kept != NULL);
+    CHECK_AND_FAIL(count == FEATURES_WINDOW / 2);
+
+    float expected[FEATURES_WINDOW / 2];
+    Features_Spectrum(window, FEATURES_WINDOW, expected);
+    for (int bin = 0; bin < count; bin++)
+        CHECK_AND_FAIL(kept[bin] == expected[bin]);
+    return CHECK_RESULT();
+}
+
 int main(void) {
     static const ToneCase tones[] = {
         {"440 Hz", 440.0f},
@@ -259,5 +286,7 @@ int main(void) {
     CHECK_RUN(should_react_to_a_hit_immediately);
     CHECK_RUN(should_keep_bands_inside_the_unit_range);
     CHECK_RUN(should_animate_without_music);
+    CHECK_RUN(should_keep_the_spectrum_it_measured);
+
     return CHECK_RESULT();
 }

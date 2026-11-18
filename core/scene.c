@@ -9,6 +9,15 @@ static const Color FACE_PALETTE[] = {0xFF4136, 0xFF851B, 0xFFDC00, 0x2ECC40,
                                      0x0074D9, 0xB10DC9, 0xF012BE, 0x01FF70};
 enum { FACE_PALETTE_SIZE = sizeof FACE_PALETTE / sizeof FACE_PALETTE[0] };
 
+void FrameParams_SetMusic(FrameParams *params, const float *window, int count,
+                          const FeatureTracker *tracker) {
+    assert(params != NULL && window != NULL && count > 0 && tracker != NULL);
+
+    params->samples = window;
+    params->sampleCount = count;
+    params->spectrum = FeatureTracker_Spectrum(tracker, &params->spectrumCount);
+}
+
 static float source_value(SceneSource source, const FrameParams *params) {
     switch (source) {
     case SCENE_SOURCE_SECONDS:
@@ -174,6 +183,56 @@ static void draw_surface_node(Framebuffer *fb, const SceneNode *node,
     }
 }
 
+// The numbers this node walks along, or nothing at all when there is no
+// music: a waveform with no sound to draw simply does not appear.
+static const float *wave_values(const SceneNode *node,
+                                const FrameParams *params, int *outCount) {
+    if (node->waveSource == SCENE_WAVE_SPECTRUM) {
+        *outCount = params->spectrumCount;
+        return params->spectrum;
+    }
+    *outCount = params->sampleCount;
+    return params->samples;
+}
+
+// Unlike geometry, a waveform is *meant* to run off the edge -- Milkdrop's
+// waves are wider than the screen -- so these points are clipped rather than
+// dropped. A point behind the camera is skipped: the perspective divide
+// turns it inside out, and a line to it would sweep across the frame.
+static void draw_waveform_node(Framebuffer *fb, const SceneNode *node,
+                               Mat4 transform, const FrameParams *params) {
+    assert(node->wave != NULL && node->wavePoints >= 2);
+
+    int count = 0;
+    const float *values = wave_values(node, params, &count);
+    if (values == NULL || count <= 0)
+        return;
+
+    int width = Framebuffer_Width(fb);
+    int height = Framebuffer_Height(fb);
+    bool joined = false;
+    Pixel previous = {0, 0};
+
+    for (int point = 0; point < node->wavePoints; point++) {
+        float along = (float)point / (node->wavePoints - 1);
+        float value = values[(int)(along * (count - 1))];
+        Vertex at =
+            project(transform, node->wave(along, value, params), width, height);
+        if (at.depth < -1.0f || at.depth > 1.0f) {
+            joined = false;
+            continue;
+        }
+
+        if (node->dotSize > 0)
+            Draw_Dot(fb, at.position, node->dotSize, node->color, node->blend);
+        else if (joined)
+            Draw_LineClipped(fb, previous, at.position, node->color,
+                             node->blend);
+        previous = at.position;
+        joined = true;
+    }
+}
+
 static void render_node(Framebuffer *fb, const SceneNode *node, Mat4 parent,
                         const FrameParams *params) {
     ScenePose pose = SceneNode_Pose(node, params);
@@ -187,6 +246,9 @@ static void render_node(Framebuffer *fb, const SceneNode *node, Mat4 parent,
         break;
     case SCENE_NODE_SURFACE:
         draw_surface_node(fb, node, transform, params);
+        break;
+    case SCENE_NODE_WAVEFORM:
+        draw_waveform_node(fb, node, transform, params);
         break;
     }
 
