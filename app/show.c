@@ -91,9 +91,14 @@ static bool presets_are_sound(const ShowPresets *presets) {
 
 bool Show_Run(Pipeline *pipeline, const ShowPresets *presets,
               const FrameSource *source, const FrameSink *sink) {
-    assert(pipeline != NULL && presets_are_sound(presets));
+    // Checked outside the assert as well, so the function is not left
+    // unused once NDEBUG removes it: the release build warns about that, and
+    // walking a handful of presets once per show costs nothing.
+    bool sound = presets_are_sound(presets);
+    assert(pipeline != NULL && sound);
     assert(source != NULL && source->Next != NULL);
     assert(sink != NULL && sink->Present != NULL);
+    (void)sound;
 
     bool wireframe = false;
     PresetWalk walk = {.presets = presets, .seed = presets->seed};
