@@ -81,6 +81,18 @@ Mat4 Mat4_Multiply(Mat4 outer, Mat4 inner) {
     return result;
 }
 
+Vector3f Mat4_TransformDirection(Mat4 m, Vector3f p) {
+    float in[3] = {p.x, p.y, p.z};
+    float out[3] = {0.0f, 0.0f, 0.0f};
+    for (int row = 0; row < 3; row++) {
+        for (int k = 0; k < 3; k++)
+            out[row] += m.m[row][k] * in[k];
+    }
+
+    Vector3f result = {out[0], out[1], out[2]};
+    return result;
+}
+
 Vector3f Mat4_TransformPointHomogeneous(Mat4 m, Vector3f p, float *outW) {
     assert(outW != NULL);
 

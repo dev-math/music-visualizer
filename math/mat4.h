@@ -31,6 +31,16 @@ Mat4 Mat4_Multiply(Mat4 outer, Mat4 inner);
 // w == 0 has no projection and is a caller bug: clip before projecting.
 Vector3f Mat4_TransformPoint(Mat4 m, Vector3f p);
 
+// Transforms p as a DIRECTION (w = 0) rather than a point: no translation,
+// no divide. Moving an arrow is not moving its tip -- a surface normal that
+// picked up the translation would point somewhere else entirely.
+//
+// Under a non-uniform scale this is an approximation: squashing a shape
+// tilts its normals in a way only the inverse transpose gets exactly right.
+// Normalising the result afterwards makes a uniform scale exact, which is
+// what every scene here uses.
+Vector3f Mat4_TransformDirection(Mat4 m, Vector3f p);
+
 // The same transform WITHOUT the divide, reporting the w the point landed
 // on. A caller that has to decide whether a point can be projected at all
 // needs w first: under a perspective matrix w is the distance in front of

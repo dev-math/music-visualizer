@@ -154,6 +154,33 @@ static int should_abort_on_invalid_frustum(const frustumTestCases *testCase) {
     return CHECK_RESULT();
 }
 
+// A direction is not a point: it must not pick up the translation. A normal
+// that did would point somewhere else entirely as soon as the model moved.
+static int should_ignore_translation_for_a_direction(void) {
+    Mat4 moved = Mat4_Translation(10.0f, -4.0f, 7.0f);
+    Vector3f up = {0, 1, 0};
+
+    Vector3f direction = Mat4_TransformDirection(moved, up);
+    CHECK(same_point(direction, up));
+
+    // The same matrix does move a point, so the difference is the w, not the
+    // matrix being empty.
+    Vector3f point = Mat4_TransformPoint(moved, up);
+    CHECK(!same_point(point, up));
+    return CHECK_RESULT();
+}
+
+// A rotation does turn a direction, and cannot stretch it.
+static int should_rotate_a_direction_without_stretching_it(void) {
+    Mat4 quarter = Mat4_RotationZ(QUARTER_TURN);
+    Vector3f along_x = {1, 0, 0};
+
+    Vector3f turned = Mat4_TransformDirection(quarter, along_x);
+    CHECK(same_point(turned, (Vector3f){0, 1, 0}));
+    CHECK(near_enough(length(turned), 1.0f));
+    return CHECK_RESULT();
+}
+
 // Under a perspective matrix w is how far in front of the camera a point
 // is, which is the one number the divided result cannot tell you.
 static int should_report_the_w_a_point_lands_on(void) {
@@ -248,6 +275,8 @@ int main(void) {
     CHECK_RUN(should_order_depth_by_distance);
     CHECK_RUN(should_keep_a_point_on_the_view_axis_centred);
 
+    CHECK_RUN(should_ignore_translation_for_a_direction);
+    CHECK_RUN(should_rotate_a_direction_without_stretching_it);
     CHECK_RUN(should_report_the_w_a_point_lands_on);
     CHECK_RUN(should_report_a_negative_w_behind_the_camera);
     CHECK_RUN(should_divide_by_the_w_it_reports);
