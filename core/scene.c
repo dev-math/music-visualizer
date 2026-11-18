@@ -1,6 +1,7 @@
 #include "core/scene.h"
 #include "draw/raster.h"
 #include <assert.h>
+#include <math.h>
 #include <stddef.h>
 
 // A colour per face so a mesh's shape reads without lighting, walked along by
@@ -104,37 +105,58 @@ Mat4 ScenePose_Transform(const ScenePose *pose) {
         scaled);
 }
 
-// Clip space [-1, 1] to pixels, keeping z as the depth the z-buffer sorts on.
-static Vertex project(Mat4 transform, Vector3f point, int width, int height) {
-    Vector3f clip = Mat4_TransformPoint(transform, point);
-    Vertex vertex = {{(int)((clip.x + 1.0f) * (width - 1) / 2.0f),
-                      (int)((1.0f - clip.y) * (height - 1) / 2.0f)},
-                     clip.z};
-    return vertex;
+// How far in front of the camera a corner has to be to have a projection.
+// Exactly on the camera plane there is none, and just in front of it the
+// divide below sends the corner off towards infinity.
+static const float NEAREST_W = 0.001f;
+
+// How far outside the frame a projected corner may land before the triangle
+// is given up on. The rasteriser clips happily, but `(int)` of a float past
+// INT_MAX is undefined behaviour, and a corner a hair in front of the camera
+// projects arbitrarily far out. A million pixels is thousands of screens
+// away, so nothing legitimate is lost; proper near-plane clipping, which
+// would cut such a triangle instead of dropping it, is the upgrade.
+static const float WIDEST_PIXEL = 1.0e6f;
+
+// Clip space [-1, 1] to pixels, keeping z as the depth the z-buffer sorts
+// on. False when the corner has no usable projection -- behind the camera,
+// or so far out that the cast to pixels would overflow. Corners merely
+// outside the frame project fine and are the rasteriser's business.
+static bool project(Mat4 transform, Vector3f point, int width, int height,
+                    Vertex *out) {
+    float w = 0.0f;
+    Vector3f clip = Mat4_TransformPointHomogeneous(transform, point, &w);
+    if (w < NEAREST_W)
+        return false;
+
+    float x = (clip.x / w + 1.0f) * (width - 1) / 2.0f;
+    float y = (1.0f - clip.y / w) * (height - 1) / 2.0f;
+    if (!(fabsf(x) < WIDEST_PIXEL) || !(fabsf(y) < WIDEST_PIXEL))
+        return false;
+
+    Vertex vertex = {{(int)x, (int)y}, clip.z / w};
+    *out = vertex;
+    return true;
 }
 
-static bool on_screen(Vertex v, int width, int height) {
-    return v.position.x >= 0 && v.position.y >= 0 && v.position.x < width &&
-           v.position.y < height;
-}
-
-// Triangles with any corner off screen are dropped: the rasteriser requires
-// on-screen corners and there is no clipping stage yet.
+// Only triangles with a corner the camera cannot see at all are dropped.
+// One that merely leaves the viewport is drawn clipped, so geometry that
+// grows past the edge loses the part that left instead of vanishing whole --
+// which is what used to happen on every loud passage, the bass swelling the
+// model until its triangles popped out of existence.
 static void draw_triangle(Framebuffer *fb, Mat4 transform, Vector3f a,
                           Vector3f b, Vector3f c, Color color, bool wireframe) {
     int width = Framebuffer_Width(fb);
     int height = Framebuffer_Height(fb);
-    Vertex va = project(transform, a, width, height);
-    Vertex vb = project(transform, b, width, height);
-    Vertex vc = project(transform, c, width, height);
-
-    if (!on_screen(va, width, height) || !on_screen(vb, width, height) ||
-        !on_screen(vc, width, height))
+    Vertex va, vb, vc;
+    if (!project(transform, a, width, height, &va) ||
+        !project(transform, b, width, height, &vb) ||
+        !project(transform, c, width, height, &vc))
         return;
 
     if (wireframe)
-        Draw_TrianglePerimeter(fb, va.position, vb.position, vc.position,
-                               color);
+        Draw_TrianglePerimeterClipped(fb, va.position, vb.position, vc.position,
+                                      color);
     else
         Draw_FilledTriangleDepth(fb, va, vb, vc, color);
 }
@@ -233,9 +255,10 @@ static void draw_waveform_node(Framebuffer *fb, const SceneNode *node,
     for (int point = 0; point < node->wavePoints; point++) {
         float along = (float)point / (node->wavePoints - 1);
         float value = values[(int)(along * (count - 1))];
-        Vertex at =
-            project(transform, node->wave(along, value, params), width, height);
-        if (at.depth < -1.0f || at.depth > 1.0f) {
+        Vertex at;
+        if (!project(transform, node->wave(along, value, params), width, height,
+                     &at) ||
+            at.depth < -1.0f || at.depth > 1.0f) {
             joined = false;
             continue;
         }

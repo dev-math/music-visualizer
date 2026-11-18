@@ -167,6 +167,75 @@ static int should_draw_a_surface_node(void) {
     return CHECK_RESULT();
 }
 
+// Geometry bigger than the viewport used to disappear entirely: every
+// triangle had a corner off screen and the whole lot was dropped, so the
+// bass swelling a model past the edge deleted it exactly when the music was
+// loudest. Now the part that leaves is cut off and the rest is drawn, which
+// for a quad four times the clip space means every pixel is covered.
+//
+// One cell, not a grid: with several cells the middle ones sit inside the
+// viewport on their own and would be drawn either way, so the test would
+// pass without the fix. A single cell has all four corners outside, which
+// is exactly the case that used to be thrown away.
+static int should_draw_geometry_bigger_than_the_viewport(void) {
+    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    SceneNode node = {.name = "oversized quad",
+                      .kind = SCENE_NODE_SURFACE,
+                      .rest = {{0, 0, 0}, {0, 0, 0}, {4.0f, 4.0f, 1.0f}},
+                      .surface = flat_quad,
+                      .surfaceColumns = 1,
+                      .surfaceRows = 1,
+                      .color = RED};
+    FrameParams params = {0};
+
+    Framebuffer_Clear(fb, BLACK);
+    Scene_Render(fb, &node, identity_view(), &params);
+
+    CHECK(count_pixels(fb, BLACK) == 0);
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
+// The one case clipping cannot rescue. Behind the camera the perspective
+// divide negates x and y along with w, so the corner comes back looking
+// like an ordinary point in front -- and the quad would be drawn mirrored
+// into the frame. It has to be rejected on w, before the divide.
+static int should_drop_geometry_behind_the_camera(void) {
+    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
+    CHECK_AND_FAIL(fb != NULL);
+
+    SceneNode node = {.name = "quad",
+                      .kind = SCENE_NODE_SURFACE,
+                      .rest = SCENE_POSE_REST,
+                      .surface = flat_quad,
+                      .surfaceColumns = 2,
+                      .surfaceRows = 2,
+                      .color = RED};
+    FrameParams params = {0};
+
+    // The camera looks down -z, so +z is behind it.
+    Mat4 projection = Mat4_Perspective(1.0f, 1.0f, 0.1f, 100.0f);
+    Mat4 behindTheCamera = Mat4_Translation(0.0f, 0.0f, 5.0f);
+
+    Framebuffer_Clear(fb, BLACK);
+    Scene_Render(fb, &node, Mat4_Multiply(projection, behindTheCamera),
+                 &params);
+
+    CHECK(count_pixels(fb, BLACK) == WIDTH * HEIGHT);
+
+    // In front of it, the same quad is drawn: the rejection is about being
+    // behind the camera, not about the projection failing in general.
+    Mat4 inFront = Mat4_Translation(0.0f, 0.0f, -5.0f);
+    Scene_Render(fb, &node, Mat4_Multiply(projection, inFront), &params);
+    CHECK(count_pixels(fb, BLACK) < WIDTH * HEIGHT);
+
+    Framebuffer_Destroy(fb);
+    return CHECK_RESULT();
+}
+
 // A surface of one flat colour has no shape to it; every other cell is
 // dimmed so the facets are visible. Both shades must be there, and both must
 // be the node's colour rather than some other hue.
@@ -645,6 +714,8 @@ int main(void) {
     CHECK_RUN(should_let_the_music_reshape_a_surface);
     CHECK_RUN(should_abort_on_a_malformed_node);
     CHECK_EACH_CASE(cameras, should_bind_the_camera);
+    CHECK_RUN(should_draw_geometry_bigger_than_the_viewport);
+    CHECK_RUN(should_drop_geometry_behind_the_camera);
     CHECK_RUN(should_shade_alternate_facets);
     CHECK_RUN(should_hand_the_scene_the_music_it_measured);
     CHECK_RUN(should_draw_a_waveform_across_the_frame);
