@@ -54,12 +54,27 @@ const ScenePreset *Sparks_Motes(void) {
                  .camera = &FLAT_CAMERA,
                  // Barely any zoom and a slow pan: the motes leave short
                  // streaks rather than being smeared across the frame.
+                 // A small cover off to one side, adding its light
+                 // rather than covering anything: among drifting motes it
+                 // reads as another light in the scene instead of a panel
+                 // pasted over them.
                  .visual = {.zoomRate = 0.002f,
                             .driftY = 0.0008f,
                             .fade = 0.09f,
                             .blurPasses = 1,
                             .paletteDrift = 0.02f,
-                            .audioGain = 0.5f}}};
+                            .audioGain = 0.5f,
+                            // Low, because adding light inside the
+                            // feedback loop builds up: each frame adds and
+                            // only a fraction decays away, so the steady
+                            // brightness is roughly the addition divided by
+                            // the fade. At 0.55 it pinned the frame white.
+                            .coverOpacity = 0.12f,
+                            .coverSize = 0.30f,
+                            .coverSpin = -0.15f,
+                            .coverX = 0.35f,
+                            .coverY = -0.25f,
+                            .coverAdditive = true}}};
     return &preset;
 }
 

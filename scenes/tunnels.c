@@ -45,12 +45,25 @@ const ScenePreset *Tunnels_Spiral(void) {
                  // The zoom is the whole preset: every frame the last one is
                  // pushed outward and turned, so the ring leaves an endless
                  // throat behind it. A long trail keeps all of it visible.
+                 // The cover sits in the throat of the tunnel, turning
+                 // slowly, and the zoom drags copies of it away down the
+                 // tunnel behind the live one.
                  .visual = {.zoomRate = 0.045f,
                             .spin = 0.025f,
                             .fade = 0.035f,
                             .blurPasses = 1,
                             .paletteDrift = 0.06f,
-                            .audioGain = 1.0f}}};
+                            .audioGain = 1.0f,
+                            // Kept well under half solid: this preset's
+                            // zoom lays the cover down again every frame on
+                            // top of where the last one was pushed to, and a
+                            // blend repeated like that converges on the
+                            // cover's own colour -- white, for a pale cover.
+                            // The burn-out guard in registry_test caught
+                            // exactly that at 0.75.
+                            .coverOpacity = 0.40f,
+                            .coverSize = 0.45f,
+                            .coverSpin = 0.08f}}};
     return &preset;
 }
 

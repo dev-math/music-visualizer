@@ -1,4 +1,5 @@
 #include "core/pipeline.h"
+#include "draw/image.h"
 #include "draw/ppm.h"
 #include "effects/registry.h"
 #include "scenes/registry.h"
@@ -165,6 +166,17 @@ static int should_draw_something_for_every_preset(void) {
     FeatureTracker_Init(&tracker);
     FeatureTracker_Update(&tracker, samples, FEATURES_WINDOW, 44100);
 
+    // A cover with two halves of its own, so that in the dumped images the
+    // presets wearing one can be told apart from the presets that are not,
+    // and so a cover drawn mirrored or sideways is visible rather than
+    // plausible.
+    Image *cover = Image_Create(16, 16);
+    CHECK_AND_FAIL(cover != NULL);
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++)
+            Image_PixelsMutable(cover)[y * 16 + x] =
+                x < 8 ? 0xFF00FF : 0xFFFF00;
+
     int count = 0;
     const ScenePreset *presets = Scenes_All(&count);
     int drew = 0;
@@ -179,6 +191,7 @@ static int should_draw_something_for_every_preset(void) {
                           .beat = step % 12 == 0,
                           .beatStrength = 1.3f,
                           .beatPulse = step % 12 == 0 ? 1.0f : 0.0f},
+                .cover = cover,
                 .visual = presets[at].look.visual};
             FrameParams_SetMusic(&params, &tracker);
             frame = Pipeline_RenderFrame(pipeline, presets[at].look.root,
@@ -197,6 +210,7 @@ static int should_draw_something_for_every_preset(void) {
         drew += lit > 0;
         dump_preset(frame, presets[at].name);
     }
+    Image_Destroy(cover);
 
     Pipeline_Destroy(pipeline);
     CHECK(drew == count);
@@ -223,6 +237,15 @@ static int should_not_burn_out_under_a_loud_signal(void) {
     FeatureTracker_Init(&tracker);
     FeatureTracker_Update(&tracker, samples, FEATURES_WINDOW, 44100);
 
+    // A white cover, which is the worst case there is for this: the sprite
+    // composites INSIDE the feedback loop, so whatever it lays down is
+    // warped and laid down again every frame. Without a cover on the frame
+    // the presets that wear one were not being tested here at all.
+    Image *cover = Image_Create(16, 16);
+    CHECK_AND_FAIL(cover != NULL);
+    for (int i = 0; i < 16 * 16; i++)
+        Image_PixelsMutable(cover)[i] = 0xFFFFFF;
+
     int count = 0;
     const ScenePreset *presets = Scenes_All(&count);
     for (int at = 0; at < count; at++) {
@@ -236,6 +259,7 @@ static int should_not_burn_out_under_a_loud_signal(void) {
                           .beat = step % 8 == 0,
                           .beatStrength = 1.6f,
                           .beatPulse = step % 8 == 0 ? 1.0f : 0.0f},
+                .cover = cover,
                 .visual = presets[at].look.visual};
             FrameParams_SetMusic(&params, &tracker);
             frame = Pipeline_RenderFrame(pipeline, presets[at].look.root,
@@ -255,9 +279,12 @@ static int should_not_burn_out_under_a_loud_signal(void) {
         if (glaring > limit)
             fprintf(stderr, "    preset \"%s\" burns %d of %d pixels out\n",
                     presets[at].name, glaring, WIDTH * HEIGHT);
-        CHECK_AND_FAIL(glaring <= limit);
+        // Recorded rather than returned on, so the cover below is still
+        // freed and so one bad preset does not hide the others.
+        CHECK(glaring <= limit);
     }
 
+    Image_Destroy(cover);
     Pipeline_Destroy(pipeline);
     return CHECK_RESULT();
 }
