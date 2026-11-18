@@ -24,7 +24,10 @@ static bool build_model(const fitTestCases *testCase, Model *outModel) {
     for (int index = 0; index < testCase->count; index++)
         vertices[index] = testCase->points[index];
     faces[0] = (Face){.edges = {{0}, {0}, {0}}};
-    *outModel = (Model){vertices, testCase->count, faces, 1};
+    *outModel = (Model){.vertices = vertices,
+                        .verticesSize = testCase->count,
+                        .faces = faces,
+                        .facesSize = 1};
     return true;
 }
 
@@ -124,6 +127,54 @@ static int should_leave_a_model_with_no_extent_alone(void) {
     return CHECK_RESULT();
 }
 
+// The octahedron is convex and centred on the origin, so every vertex
+// normal has to point away from the centre -- the same direction as the
+// vertex itself. That is a property of the surface, not a repeat of the
+// cross products the code does, which is what makes it worth asserting.
+static int should_point_vertex_normals_out_of_the_surface(void) {
+    Model model;
+    CHECK_AND_FAIL(Model_ParseWavefrontObj("tests/octahedron.obj", &model));
+    CHECK_AND_FAIL(model.normals != NULL);
+    CHECK_AND_FAIL(model.verticesSize == 6);
+
+    for (int index = 0; index < model.verticesSize; index++) {
+        Vector3f v = model.vertices[index];
+        Vector3f n = model.normals[index];
+
+        float length = sqrtf(n.x * n.x + n.y * n.y + n.z * n.z);
+        CHECK_AND_FAIL(fabsf(length - 1.0f) < 1e-5f);
+
+        float outward = v.x * n.x + v.y * n.y + v.z * n.z;
+        CHECK_AND_FAIL(outward > 0.0f);
+    }
+
+    Model_Destroy(&model);
+    return CHECK_RESULT();
+}
+
+// Averaging the facets at a vertex is what makes a curved surface shade
+// smoothly, so neighbouring vertices must not end up with the same normal
+// the way a flat-shaded facet would.
+static int should_give_neighbouring_vertices_different_normals(void) {
+    Model model;
+    CHECK_AND_FAIL(Model_ParseWavefrontObj("tests/octahedron.obj", &model));
+    CHECK_AND_FAIL(model.normals != NULL);
+
+    int distinct = 0;
+    for (int index = 1; index < model.verticesSize; index++) {
+        Vector3f first = model.normals[0];
+        Vector3f other = model.normals[index];
+        if (fabsf(first.x - other.x) > 1e-4f ||
+            fabsf(first.y - other.y) > 1e-4f ||
+            fabsf(first.z - other.z) > 1e-4f)
+            distinct++;
+    }
+    CHECK(distinct == model.verticesSize - 1);
+
+    Model_Destroy(&model);
+    return CHECK_RESULT();
+}
+
 static int should_read_the_octahedron_from_disk(void) {
     Model model;
     CHECK_AND_FAIL(Model_ParseWavefrontObj("tests/octahedron.obj", &model));
@@ -168,6 +219,8 @@ int main(void) {
     CHECK_RUN(should_keep_the_proportions);
     CHECK_RUN(should_leave_a_model_with_no_extent_alone);
     CHECK_RUN(should_read_the_octahedron_from_disk);
+    CHECK_RUN(should_point_vertex_normals_out_of_the_surface);
+    CHECK_RUN(should_give_neighbouring_vertices_different_normals);
     CHECK_RUN(should_reject_a_missing_file);
 
     return CHECK_RESULT();

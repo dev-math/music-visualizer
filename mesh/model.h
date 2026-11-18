@@ -15,16 +15,26 @@ typedef struct {
     FaceEdge edges[3];
 } Face;
 
-// A triangle mesh: the vertex positions, and the triangles that connect them.
+// A triangle mesh: the vertex positions, the triangles that connect them,
+// and one unit normal per vertex saying which way the surface faces there.
+//
+// The normals are worked out from the faces rather than read from the file,
+// so any OBJ gets them -- most have none, and the ones that do are ignored
+// here. Each vertex takes the average of the facets meeting at it, which is
+// what makes a curved surface shade smoothly instead of showing its facets.
+// The cost is that a genuinely sharp edge is smoothed too; on a low-poly
+// model that is a look rather than a fault.
 typedef struct {
     Vector3f *vertices;
+    Vector3f *normals; // one per vertex, same indices
     int verticesSize;
     Face *faces;
     int facesSize;
 } Model;
 
-// Reads the vertex positions and faces of a Wavefront OBJ file; texture
-// coordinates, normals and everything else are ignored. Faces with more than
+// Reads the vertex positions and faces of a Wavefront OBJ file and works out
+// a normal per vertex; texture coordinates, the file's own normals and
+// everything else are ignored. Faces with more than
 // three corners are split into a fan of triangles. Returns true and fills
 // *outModel on success. On failure (unreadable or malformed file) prints the
 // reason, leaves *outModel empty ({NULL, 0, NULL, 0}) and returns false.

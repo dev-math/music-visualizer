@@ -119,9 +119,66 @@ static bool parse_vertex_position(const char *positionText,
     return true;
 }
 
+static Vector3f subtract(Vector3f a, Vector3f b) {
+    return (Vector3f){a.x - b.x, a.y - b.y, a.z - b.z};
+}
+
+static Vector3f cross(Vector3f a, Vector3f b) {
+    return (Vector3f){a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z,
+                      a.x * b.y - a.y * b.x};
+}
+
+// The direction a facet faces, its length twice the facet's area. Not
+// normalised on purpose: added up at a shared vertex, that weights each
+// facet by how much surface it actually contributes, so one big face is not
+// outvoted by a cluster of slivers.
+static Vector3f facet_normal(const Model *model, const Face *face) {
+    Vector3f a = model->vertices[face->edges[0].positionIndex];
+    Vector3f b = model->vertices[face->edges[1].positionIndex];
+    Vector3f c = model->vertices[face->edges[2].positionIndex];
+    return cross(subtract(b, a), subtract(c, a));
+}
+
+// One normal per vertex: every facet adds its own to each of its three
+// corners, then each corner is made unit length. A vertex no face mentions,
+// or one whose faces cancel out exactly, keeps a zero normal; lighting reads
+// that as facing away, which is the safe answer for a vertex with no
+// surface to speak of.
+static bool compute_normals(Model *model) {
+    if (model->verticesSize == 0)
+        return true;
+
+    model->normals = calloc((size_t)model->verticesSize, sizeof(Vector3f));
+    if (model->normals == NULL)
+        return false;
+
+    for (int index = 0; index < model->facesSize; index++) {
+        Vector3f normal = facet_normal(model, &model->faces[index]);
+        for (int corner = 0; corner < 3; corner++) {
+            Vector3f *at =
+                &model
+                     ->normals[model->faces[index].edges[corner].positionIndex];
+            at->x += normal.x;
+            at->y += normal.y;
+            at->z += normal.z;
+        }
+    }
+
+    for (int index = 0; index < model->verticesSize; index++) {
+        Vector3f n = model->normals[index];
+        float length = sqrtf(n.x * n.x + n.y * n.y + n.z * n.z);
+        if (length <= 0.0f)
+            continue;
+        model->normals[index].x = n.x / length;
+        model->normals[index].y = n.y / length;
+        model->normals[index].z = n.z / length;
+    }
+    return true;
+}
+
 bool Model_ParseWavefrontObj(const char *filepath, Model *outModel) {
-    *outModel = (Model){NULL, 0, NULL, 0};
-    Model model = {NULL, 0, NULL, 0};
+    *outModel = (Model){0};
+    Model model = {0};
     size_t bufferSize;
     char *buffer = read_entire_file(filepath, &bufferSize);
     if (buffer == NULL) {
@@ -218,6 +275,13 @@ bool Model_ParseWavefrontObj(const char *filepath, Model *outModel) {
     }
 
     free(buffer);
+
+    if (!compute_normals(&model)) {
+        fprintf(stderr, "ERROR: %s: out of memory for normals\n", filepath);
+        Model_Destroy(&model);
+        return false;
+    }
+
     *outModel = model;
     return true;
 }
@@ -257,6 +321,7 @@ void Model_FitToUnitBox(Model *model) {
 
 void Model_Destroy(Model *model) {
     free(model->vertices);
+    free(model->normals);
     free(model->faces);
-    *model = (Model){NULL, 0, NULL, 0};
+    *model = (Model){0};
 }
