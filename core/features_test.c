@@ -465,6 +465,59 @@ static int should_keep_the_window_it_measured(void) {
     return CHECK_RESULT();
 }
 
+// Sound that arrives rather than sound that is read: a stream hands over a
+// few fresh windows a frame and has no cursor to advance against, so the
+// merge Advance does over a stretch has to be reachable on its own.
+static int should_merge_the_windows_a_stream_hands_over(void) {
+    enum { WINDOWS = 3 };
+    static float arrived[WINDOWS * N];
+    memset(arrived, 0, sizeof arrived);
+    // The hit is in the FIRST window, so a merge that only reported the last
+    // one would miss it.
+    fill_sine(arrived, N, 60.0f, 0.90f);
+
+    FeatureTracker tracker;
+    FeatureTracker_Init(&tracker);
+    AudioFeatures features =
+        FeatureTracker_UpdateWindows(&tracker, arrived, WINDOWS, RATE);
+    CHECK(features.bass > 0.3f);
+
+    // Nothing arrived: the state stands rather than decaying or resetting,
+    // which is what a paused player gives frame after frame.
+    AudioFeatures held =
+        FeatureTracker_UpdateWindows(&tracker, arrived, 0, RATE);
+    CHECK(held.bass == features.bass);
+    CHECK(held.beat == false);
+    return CHECK_RESULT();
+}
+
+// The same windows, reached the two ways: a cursor walking a decoded track
+// and a stream handing them straight over must measure the same music, or
+// the two run modes would not look alike.
+static int should_measure_a_stream_like_a_decoded_track(void) {
+    enum { WINDOWS = 3, TRACK = WINDOWS * N };
+    static float track[TRACK];
+    memset(track, 0, sizeof track);
+    fill_sine(track + N, N, 60.0f, 0.90f);
+
+    FeatureTracker walked;
+    FeatureTracker_Init(&walked);
+    AudioFeatures byCursor =
+        FeatureTracker_Advance(&walked, track, TRACK, TRACK, RATE);
+
+    FeatureTracker streamed;
+    FeatureTracker_Init(&streamed);
+    AudioFeatures byStream =
+        FeatureTracker_UpdateWindows(&streamed, track, WINDOWS, RATE);
+
+    CHECK(byStream.bass == byCursor.bass);
+    CHECK(byStream.mid == byCursor.mid);
+    CHECK(byStream.treble == byCursor.treble);
+    CHECK(byStream.beat == byCursor.beat);
+    CHECK(byStream.beatPulse == byCursor.beatPulse);
+    return CHECK_RESULT();
+}
+
 static int should_animate_without_music(void) {
     AudioFeatures first = Features_Idle(0.0f);
     AudioFeatures later = Features_Idle(0.4f);
@@ -534,6 +587,8 @@ int main(void) {
     CHECK_RUN(should_skip_ahead_after_a_long_jump);
     CHECK_RUN(should_restart_after_a_seek_backwards);
     CHECK_RUN(should_keep_the_window_it_measured);
+    CHECK_RUN(should_merge_the_windows_a_stream_hands_over);
+    CHECK_RUN(should_measure_a_stream_like_a_decoded_track);
     CHECK_RUN(should_animate_without_music);
     CHECK_RUN(should_keep_the_spectrum_it_measured);
 

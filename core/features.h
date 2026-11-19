@@ -89,6 +89,23 @@ AudioFeatures FeatureTracker_Update(FeatureTracker *tracker,
                                     const float *window, int count,
                                     int sampleRate);
 
+// Analyses `windowCount` windows of FEATURES_WINDOW samples each, laid out
+// one after another, and returns what the music is doing at the end of them.
+//
+// This is the entry point for sound that ARRIVES rather than sound that is
+// read: a live stream has no cursor to advance against, only a handful of
+// fresh windows per frame. A count of zero analyses nothing and returns the
+// state as it stands, which is what a paused player gives.
+//
+// The bands and the pulse describe the last window; `beat` is true if a beat
+// landed in any of them, so a kick is never lost to whichever window happened
+// to end the frame. Each window must be fed exactly once -- a band is
+// measured against its own recent average, so feeding one twice tells the
+// tracker the music got louder.
+AudioFeatures FeatureTracker_UpdateWindows(FeatureTracker *tracker,
+                                           const float *windows,
+                                           int windowCount, int sampleRate);
+
 // Analyses every window between where this tracker last got to and the
 // sample the music has now reached, and returns what the music is doing
 // there. This is the entry point an app should use once a frame.

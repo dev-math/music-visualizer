@@ -284,6 +284,34 @@ AudioFeatures FeatureTracker_Update(FeatureTracker *tracker,
 // replaying the gap would cost more than the frame it is serving.
 enum { ADVANCE_MAX_WINDOWS = 4 };
 
+AudioFeatures FeatureTracker_UpdateWindows(FeatureTracker *tracker,
+                                           const float *windows,
+                                           int windowCount, int sampleRate) {
+    assert(tracker != NULL && windows != NULL && sampleRate > 0);
+    assert(windowCount >= 0);
+
+    AudioFeatures features = {tracker->bass, tracker->mid, tracker->treble,
+                              false,         0.0f,         tracker->beatPulse};
+    bool beatInAnyWindow = false;
+    float strongest = 0.0f;
+
+    for (int window = 0; window < windowCount; window++) {
+        features = FeatureTracker_Update(
+            tracker, windows + (size_t)window * FEATURES_WINDOW,
+            FEATURES_WINDOW, sampleRate);
+        beatInAnyWindow = beatInAnyWindow || features.beat;
+        if (features.beatStrength > strongest)
+            strongest = features.beatStrength;
+    }
+
+    // The bands and the pulse are the state after the newest window, which
+    // is what the frame should show. The beat is a yes/no about the whole
+    // stretch: a kick in the first of three windows is still a kick.
+    features.beat = beatInAnyWindow;
+    features.beatStrength = strongest;
+    return features;
+}
+
 AudioFeatures FeatureTracker_Advance(FeatureTracker *tracker,
                                      const float *samples, int sampleCount,
                                      int upTo, int sampleRate) {
@@ -300,26 +328,10 @@ AudioFeatures FeatureTracker_Advance(FeatureTracker *tracker,
     if (from < 0)
         from = 0;
 
-    AudioFeatures features = {tracker->bass, tracker->mid, tracker->treble,
-                              false,         0.0f,         tracker->beatPulse};
-    bool beatInAnyWindow = false;
-    float strongest = 0.0f;
-
-    while (from + FEATURES_WINDOW <= last) {
-        features = FeatureTracker_Update(tracker, samples + from,
-                                         FEATURES_WINDOW, sampleRate);
-        beatInAnyWindow = beatInAnyWindow || features.beat;
-        if (features.beatStrength > strongest)
-            strongest = features.beatStrength;
-        from += FEATURES_WINDOW;
-    }
-    tracker->analysedTo = from;
-
-    // The bands and the pulse are the state after the newest window, which
-    // is what the frame should show. The beat is a yes/no about the whole
-    // stretch: a kick in the first of three windows is still a kick.
-    features.beat = beatInAnyWindow;
-    features.beatStrength = strongest;
+    int windows = (last - from) / FEATURES_WINDOW;
+    AudioFeatures features = FeatureTracker_UpdateWindows(
+        tracker, samples + from, windows, sampleRate);
+    tracker->analysedTo = from + windows * FEATURES_WINDOW;
     return features;
 }
 
