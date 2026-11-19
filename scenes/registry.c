@@ -1,5 +1,6 @@
 #include "scenes/registry.h"
 
+#include "scenes/solids.h"
 #include "scenes/sparks.h"
 #include "scenes/surfaces.h"
 #include "scenes/tunnels.h"
@@ -13,9 +14,9 @@ const ScenePreset *Scenes_All(int *outCount) {
 
     // Adding a preset is one line here and nothing anywhere else.
     static const ScenePreset *(*const builders[])(void) = {
-        Surfaces_Dome,   Surfaces_Ripples, Waves_Ribbon, Waves_Ring,
-        Waves_Lissajous, Tunnels_Spiral,   Tunnels_Nest, Sparks_Motes,
-        Sparks_Twinkle,  Sparks_Rays,
+        Surfaces_Dome,   Surfaces_Ripples, Waves_Ribbon,      Waves_Ring,
+        Waves_Lissajous, Tunnels_Spiral,   Tunnels_Nest,      Sparks_Motes,
+        Sparks_Twinkle,  Sparks_Rays,      Solids_Octahedron,
     };
     enum { COUNT = sizeof builders / sizeof builders[0] };
 

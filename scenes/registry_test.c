@@ -3,6 +3,7 @@
 #include "draw/ppm.h"
 #include "effects/registry.h"
 #include "scenes/registry.h"
+#include "scenes/solids.h"
 #include "tests/check.h"
 
 #include <math.h>
@@ -10,7 +11,7 @@
 #include <string.h>
 
 // Big enough that a preset's shape is recognisable in the dumped image, and
-// small enough that forty frames of ten presets cost nothing.
+// small enough that forty frames of eleven presets cost nothing.
 enum { WIDTH = 256, HEIGHT = 192 };
 
 // Frames to settle before looking: the feedback loop builds its trail out of
@@ -306,6 +307,33 @@ static int should_build_a_preset_around_a_mesh(void) {
     return CHECK_RESULT();
 }
 
+// The octahedron preset carries its mesh as static data rather than parsing
+// a file, so nothing at run time would catch an index off the end of the
+// vertex array or a normal left at zero: a face would simply read whatever
+// is next in memory and the shading would go black.
+static int should_carry_a_well_formed_solid_mesh(void) {
+    const ScenePreset *preset = Solids_Octahedron();
+    CHECK_AND_FAIL(preset->look.root->kind == SCENE_NODE_MODEL);
+
+    const Model *model = preset->look.root->model;
+    CHECK_AND_FAIL(model != NULL);
+    CHECK_AND_FAIL(model->verticesSize > 0 && model->facesSize > 0);
+    CHECK_AND_FAIL(model->normals != NULL);
+
+    for (int at = 0; at < model->facesSize; at++)
+        for (int corner = 0; corner < 3; corner++) {
+            int index = model->faces[at].edges[corner].positionIndex;
+            CHECK_AND_FAIL(index >= 0 && index < model->verticesSize);
+        }
+
+    for (int at = 0; at < model->verticesSize; at++) {
+        Vector3f n = model->normals[at];
+        float length = sqrtf(n.x * n.x + n.y * n.y + n.z * n.z);
+        CHECK(fabsf(length - 1.0f) < 1e-5f);
+    }
+    return CHECK_RESULT();
+}
+
 int main(void) {
     CHECK_RUN(should_offer_usable_presets);
     CHECK_RUN(should_name_every_preset_once);
@@ -314,5 +342,6 @@ int main(void) {
     CHECK_RUN(should_draw_something_for_every_preset);
     CHECK_RUN(should_not_burn_out_under_a_loud_signal);
     CHECK_RUN(should_build_a_preset_around_a_mesh);
+    CHECK_RUN(should_carry_a_well_formed_solid_mesh);
     return CHECK_RESULT();
 }

@@ -163,7 +163,7 @@ flowchart TB
         direction TB
         main["<b>main.c</b><br/><i>[wiring]</i><br/>arguments, lifetimes, which source and sink"]
         appmod["<b>app/</b><br/><i>[show · follow · render]</i><br/>the frame loop, and where frames come from and go"]
-        scenesmod["<b>scenes/</b><br/><i>[registry · waves · surfaces · tunnels · sparks]</i><br/>the presets, and the only file that names them"]
+        scenesmod["<b>scenes/</b><br/><i>[registry · waves · surfaces · tunnels · sparks · solids]</i><br/>the presets, and the only file that names them"]
         core["<b>core/</b><br/><i>[scene · pipeline · plugin · features]</i><br/>scene tree, frame order, plugin contract, FFT"]
         effects["<b>effects/</b><br/><i>[feedback · blur · palette]</i><br/>the Milkdrop pass over the previous frame"]
         draw["<b>draw/</b><br/><i>[framebuffer · raster · ppm]</i><br/>pixels, z-buffer, lines, triangles, PPM out"]
@@ -236,12 +236,13 @@ running them over the previous frame before the scene is drawn on top. It depend
 for the contract and `draw` for the pixels; nothing depends on it except `main.c`, which is
 where the chain is chosen.
 
-**`scenes/`** is the content: ten presets, each a scene tree with its bindings and the
+**`scenes/`** is the content: eleven presets, each a scene tree with its bindings and the
 motion it asks of the effect chain. `registry.c` is the only file that names them, exactly as
 `effects/registry.c` is the only file that names the effects, so `core/` and `app/` are handed
 a table of `ScenePreset` and never learn what is in it. The presets are grouped by technique
 rather than one file each -- `waves.c` draws the sound as a line, `surfaces.c` deforms
-geometry, `tunnels.c` leans on the feedback loop, `sparks.c` draws points additively --
+geometry, `tunnels.c` leans on the feedback loop, `sparks.c` draws points additively,
+`solids.c` carries a mesh of its own --
 because presets of a kind share their helpers.
 
 **`app/`** is the frame loop and the three ways of driving it. There is one loop, in
@@ -371,6 +372,7 @@ one-to-one onto the knobs above, and the idea of each family.
 | `motes` | Particles | A field of dots that rise, wrap round, and are shoved by the sound |
 | `twinkle` | Sparkle | Points placed by the spectrum, so each twinkles with its own band |
 | `rays` | Supernova | Rays from the middle, each as long as the sound under it |
+| `octahedron` | Solid | A lit solid turning on two axes, inflated by the bass |
 
 Two primitives exist for them. A **waveform node** (`SCENE_NODE_WAVEFORM`) walks the window
 of samples, or the spectrum, through a function of the caller's choosing -- so the same node
@@ -559,13 +561,13 @@ that asks for none), so that is the size the frame is rendered at, and SDL stret
 window twice as wide. Reduced-resolution feedback buffers are what Milkdrop does too.
 `make bench` re-measures the effects.
 
-15. **The presets** (`scenes/`): with no `--model` given, the show picks one of ten presets at
+15. **The presets** (`scenes/`): with no `--model` given, the show picks one of eleven presets at
 random and holds it sixteen seconds plus up to ten more, drawn per preset from the same seed,
 then changes on the next beat — the random spread is most of why Milkdrop's shows never feel
 scheduled. A big enough hit cuts to the next preset without waiting at all: the three bands
 added together crossing a threshold changes it there and then, and that threshold then doubles
 and eases back over twenty seconds, which is what stops a loud chorus changing the preset on
-every frame of it. Three of the ten wear the track's cover art. Each preset carries its own scene, camera and
+every frame of it. Three of the eleven wear the track's cover art. Each preset carries its own scene, camera and
 `VisualKnobs`, which is what makes the effect chain's behaviour part of the preset instead
 of a constant buried in the effects. `make test IMAGES=1` writes each preset's settled frame
 to `build/images/preset-<name>.ppm`, so they can be looked at without running the app.
