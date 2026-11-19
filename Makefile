@@ -36,9 +36,14 @@ BENCH_BINS := $(patsubst %.c,build/bench/%,$(wildcard */*_benchmark_test.c))
 IMAGE_NAME := cg-visualizer
 
 # What `make run` opens; override with `make run MODEL=path/to.obj` and
-# `MUSIC=path/to/track.m4a`. Without MUSIC the scene animates on its own, and
-# without MODEL it draws the scene with no mesh in it.
-MODEL ?= tests/octahedron.obj
+# `MUSIC=path/to/track.m4a`. Without MUSIC the scene animates on its own.
+#
+# MODEL is deliberately EMPTY. `--model` replaces the whole preset table with
+# the one mesh preset (main.c's choose_presets), and a table of one never
+# changes -- so defaulting it here pinned `make run` to a single static object
+# and quietly switched off the preset rotation that is the point of the
+# program. Ask for a mesh when you want to look at a mesh.
+MODEL ?=
 MUSIC ?=
 MODEL_FLAG = $(if $(MODEL),--model $(MODEL))
 

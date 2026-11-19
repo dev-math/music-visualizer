@@ -114,7 +114,7 @@ Make targets:
 |---|---|
 | `make dev-up` / `dev-shell` / `dev-down` / `dev-rebuild` | Dev container lifecycle (host) |
 | `make` | Debug build with ASan/UBSan → `build/debug/visualizer` |
-| `make run` | Debug build and run (`MUSIC=path/to/track.m4a` picks the music, `MODEL=path/to.obj` the mesh; `MODEL=` with nothing after it leaves the mesh out) |
+| `make run` | Debug build and run (`MUSIC=path/to/track.m4a` picks the music). Shows the rotating presets; `MODEL=path/to.obj` swaps all of them for that one mesh |
 | `make run watch` | Rebuild and relaunch on `.c`/`.h` changes |
 | `make test` | Build and run every `*_test.c` (unit tests next to the code in each module folder, higher-level tests in `tests/`) |
 | `make test IMAGES=1` | Same, and the draw tests also write each case as a scaled-up image to `build/images/*.ppm` (failing cases prefixed `FAIL-`) |
