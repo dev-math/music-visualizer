@@ -343,7 +343,49 @@ static int should_abort_adding_outside_the_frame(void) {
     return CHECK_RESULT();
 }
 
+// A copy is what lets the pipeline show something it does not feed back.
+static int should_copy_every_pixel(void) {
+    Framebuffer *from = Framebuffer_Create(4, 3);
+    Framebuffer *into = Framebuffer_Create(4, 3);
+    CHECK_AND_FAIL(from != NULL && into != NULL);
+
+    Framebuffer_Clear(into, 0x000000);
+    for (int y = 0; y < 3; y++)
+        for (int x = 0; x < 4; x++)
+            Framebuffer_PutPixel(from, (Pixel){x, y},
+                                 (Color)(0x010000 * (unsigned)(y * 4 + x)));
+
+    Framebuffer_CopyFrom(into, from);
+    for (int i = 0; i < 4 * 3; i++)
+        CHECK_AND_FAIL(Framebuffer_Pixels(into)[i] ==
+                       Framebuffer_Pixels(from)[i]);
+
+    // Independent afterwards: a copy, not a second name for the same pixels.
+    Framebuffer_PutPixel(from, (Pixel){0, 0}, 0xFFFFFF);
+    CHECK(Framebuffer_Pixels(into)[0] != 0xFFFFFF);
+
+    Framebuffer_Destroy(into);
+    Framebuffer_Destroy(from);
+    return CHECK_RESULT();
+}
+
+static int should_abort_copying_between_different_sizes(void) {
+    Framebuffer *small = Framebuffer_Create(4, 3);
+    Framebuffer *large = Framebuffer_Create(8, 3);
+    CHECK_AND_FAIL(small != NULL && large != NULL);
+
+    CHECK_ABORTS(Framebuffer_CopyFrom(small, large));
+    CHECK_ABORTS(Framebuffer_CopyFrom(NULL, small));
+    CHECK_ABORTS(Framebuffer_CopyFrom(small, NULL));
+
+    Framebuffer_Destroy(large);
+    Framebuffer_Destroy(small);
+    return CHECK_RESULT();
+}
+
 int main(void) {
+    CHECK_RUN(should_copy_every_pixel);
+    CHECK_RUN(should_abort_copying_between_different_sizes);
     static const sizesTestCases invalid_sizes[] = {
         {"zero width", 0, 768},
         {"zero height", 1024, 0},

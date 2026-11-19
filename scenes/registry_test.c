@@ -116,7 +116,7 @@ static int should_hand_out_the_same_table_every_time(void) {
 // end of its grid or a node with a NULL surface: the asserts in core/scene.c
 // fire, and ASan sees any bad read.
 static int should_render_every_preset(void) {
-    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, NULL, 0);
+    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, NULL, 0, NULL);
     CHECK_AND_FAIL(pipeline != NULL);
 
     float samples[FEATURES_WINDOW];
@@ -155,7 +155,8 @@ static int should_render_every_preset(void) {
 static int should_draw_something_for_every_preset(void) {
     int effectCount = 0;
     const Plugin *const *effects = Effects_Default(&effectCount);
-    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, effects, effectCount);
+    Pipeline *pipeline =
+        Pipeline_Create(WIDTH, HEIGHT, effects, effectCount, Effects_Overlay());
     CHECK_AND_FAIL(pipeline != NULL);
 
     float samples[FEATURES_WINDOW];
@@ -226,7 +227,8 @@ static int should_draw_something_for_every_preset(void) {
 static int should_not_burn_out_under_a_loud_signal(void) {
     int effectCount = 0;
     const Plugin *const *effects = Effects_Default(&effectCount);
-    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, effects, effectCount);
+    Pipeline *pipeline =
+        Pipeline_Create(WIDTH, HEIGHT, effects, effectCount, Effects_Overlay());
     CHECK_AND_FAIL(pipeline != NULL);
 
     float samples[FEATURES_WINDOW];

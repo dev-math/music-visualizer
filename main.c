@@ -307,8 +307,8 @@ static FrameSource playback_source(Playback *playback) {
 static bool open_output(const Options *options, Pipeline **outPipeline) {
     int effectCount = 0;
     const Plugin *const *effects = Effects_Default(&effectCount);
-    *outPipeline =
-        Pipeline_Create(FRAME_WIDTH, FRAME_HEIGHT, effects, effectCount);
+    *outPipeline = Pipeline_Create(FRAME_WIDTH, FRAME_HEIGHT, effects,
+                                   effectCount, Effects_Overlay());
     if (*outPipeline == NULL)
         return false;
     return options->videoPath != NULL ||

@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 const Color BLACK = 0x000000;
 
@@ -172,4 +173,12 @@ const Color *Framebuffer_Pixels(const Framebuffer *fb) {
 Color *Framebuffer_PixelsMutable(Framebuffer *fb) {
     assert(fb != NULL && fb->pixels != NULL);
     return fb->pixels;
+}
+
+void Framebuffer_CopyFrom(Framebuffer *into, const Framebuffer *from) {
+    assert(into != NULL && from != NULL);
+    assert(into->width == from->width && into->height == from->height);
+
+    memcpy(into->pixels, from->pixels,
+           (size_t)into->width * (size_t)into->height * sizeof *into->pixels);
 }

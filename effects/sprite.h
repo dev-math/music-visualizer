@@ -5,43 +5,47 @@
 #include "draw/framebuffer.h"
 #include "draw/image.h"
 
-// Lays a picture into the frame: Milkdrop's custom sprite, which there is an
-// image with per-frame code deciding where it goes, how big it is, how far
-// round it is turned and how solid it is. Here the picture is whatever the
-// track carries as its cover, and the per-frame code is a preset's knobs plus
-// what the music is doing.
+// Lays the track's cover art into the frame as a backdrop: scaled to fill
+// the frame, square on, at one fixed modest weight, so the scene is drawn
+// over its own album art.
+//
+// This is Milkdrop's custom sprite with all of its per-frame code taken away
+// on purpose. Milkdrop drives a sprite's position, turn, scale and opacity
+// from the music; driven that way here the cover read as a separate object
+// tumbling in front of the scene rather than as part of it, so none of it is
+// driven at all. The beat still shows, in the warp, the palette turn and the
+// preset cuts -- the backdrop is the one thing that holds still.
 //
 // It composites between the feedback warp and the blur, so the cover is part
 // of the frame rather than a label stuck on top: the warp picks it up next
-// frame and it zooms, turns and trails away with everything else. A preset
-// that asks for no cover costs nothing, and neither does a track without one.
+// frame and it zooms, turns and trails away with everything else. A track
+// without a cover costs nothing.
+
+// How solid the cover is, everywhere it reaches. A quarter is enough to read
+// the picture and little enough that the geometry still leads.
+#define SPRITE_OPACITY 0.25f
 
 // Where the picture goes this frame, in frame pixels. Worked out separately
 // from the drawing so it can be checked without looking at any pixels.
 typedef struct {
     float centreX, centreY;
-    // Half the width and half the height it covers on screen, before it is
-    // turned. The two are kept apart so the cover's own proportions survive:
-    // scaling both to the same number would stretch a rectangular cover into
-    // a square one.
+    // Half the width and half the height it covers on screen. The two are
+    // kept apart so the cover's own proportions survive: scaling both to the
+    // same number would stretch a rectangular cover into a square one.
+    // Filling a frame of another shape means one of them overhangs, and the
+    // overhang is cropped.
     float halfWidth, halfHeight;
-    float radians;
     // 0 draws nothing, FRAMEBUFFER_OPAQUE hides what is under it.
     int weight;
-    // Adding light instead of blending, which is Milkdrop's additive
-    // blendmode: the cover glows out of the frame rather than covering it.
-    bool additive;
 } SpritePlacement;
 
-// What the knobs and the music make of the frame. A cover of coverWidth x
-// coverHeight is being placed into a frameWidth x frameHeight frame.
-SpritePlacement Sprite_PlacementFor(const FrameParams *params, int coverWidth,
-                                    int coverHeight, int frameWidth,
-                                    int frameHeight);
+// Where a coverWidth x coverHeight picture lands in a frameWidth x
+// frameHeight frame: centred, and scaled by whichever of the two axes needs
+// the most to cover the frame completely.
+SpritePlacement Sprite_PlacementFor(int coverWidth, int coverHeight,
+                                    int frameWidth, int frameHeight);
 
-// Draws the cover into fb as the placement says. Only the pixels the picture
-// can reach are touched -- a sprite a fifth of the frame across costs a
-// twenty-fifth of the frame, not all of it.
+// Draws the cover into fb as the placement says.
 void Sprite_Apply(Framebuffer *fb, const Image *cover,
                   SpritePlacement placement);
 

@@ -69,4 +69,12 @@ const Color *Framebuffer_Pixels(const Framebuffer *fb);
 // blur or a feedback warp, without having to see the framebuffer's layout.
 Color *Framebuffer_PixelsMutable(Framebuffer *fb);
 
+// Copies every pixel of `from` into `into`, which must be the same size.
+// Depths are NOT copied: a copy is made to be looked at or drawn over, not
+// to have more geometry depth-tested into it.
+//
+// This exists for the one frame the pipeline shows but does not feed back,
+// so anything laid onto the copy cannot build up frame after frame.
+void Framebuffer_CopyFrom(Framebuffer *into, const Framebuffer *from);
+
 #endif

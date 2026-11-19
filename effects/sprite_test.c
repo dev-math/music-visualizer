@@ -19,75 +19,67 @@ static void paint(Framebuffer *fb, Color colour) {
     Framebuffer_Clear(fb, colour);
 }
 
-static Image *flat_cover(void) {
-    Image *cover = Image_Create(COVER, COVER);
+static Image *flat_cover_of(int width, int height) {
+    Image *cover = Image_Create(width, height);
     if (cover == NULL)
         return NULL;
-    for (int i = 0; i < COVER * COVER; i++)
+    for (int i = 0; i < width * height; i++)
         Image_PixelsMutable(cover)[i] = COVER_COLOUR;
     return cover;
 }
 
-static int painted_pixels(const Framebuffer *fb) {
+static Image *flat_cover(void) { return flat_cover_of(COVER, COVER); }
+
+static int untouched_pixels(const Framebuffer *fb) {
     int count = 0;
     for (int y = 0; y < HEIGHT; y++)
         for (int x = 0; x < WIDTH; x++)
-            count += pixel_at(fb, x, y) != UNDER;
+            count += pixel_at(fb, x, y) == UNDER;
     return count;
 }
 
-// A cover that is asked for lands in the middle of the frame, covers roughly
-// the share of it the knob asked for, and leaves the rest alone.
-static int should_lay_the_cover_into_the_frame(void) {
+// A backdrop, so every pixel of the frame has the cover in it -- including
+// the corners, which is exactly what the old sized-and-turned sprite could
+// never reach.
+static int should_fill_the_whole_frame(void) {
     Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
     Image *cover = flat_cover();
     CHECK_AND_FAIL(fb != NULL && cover != NULL);
 
-    FrameParams params = {.visual = {.coverOpacity = 1.0f, .coverSize = 0.5f}};
     paint(fb, UNDER);
-    Sprite_Apply(fb, cover,
-                 Sprite_PlacementFor(&params, COVER, COVER, WIDTH, HEIGHT));
+    Sprite_Apply(fb, cover, Sprite_PlacementFor(COVER, COVER, WIDTH, HEIGHT));
 
-    // The middle is the cover. Mostly, not entirely: between beats it eases
-    // back to about three fifths solid, so the frame shows faintly through.
-    // On the beat it reaches the knob in full, which the music test checks.
-    Color middle = pixel_at(fb, WIDTH / 2, HEIGHT / 2);
-    CHECK(((middle >> 16) & 0xFFu) > 0x90u);
-    CHECK(middle != UNDER);
-    // The far corners are not: a square cover half the frame's height cannot
-    // reach them.
-    CHECK(pixel_at(fb, 0, 0) == UNDER);
-    CHECK(pixel_at(fb, WIDTH - 1, HEIGHT - 1) == UNDER);
-
-    // Half of 24 rows is 12, so about 12 x 12 pixels of a 32 x 24 frame.
-    int painted = painted_pixels(fb);
-    CHECK(painted > 100 && painted < 190);
+    CHECK(untouched_pixels(fb) == 0);
+    CHECK(pixel_at(fb, 0, 0) != UNDER);
+    CHECK(pixel_at(fb, WIDTH - 1, 0) != UNDER);
+    CHECK(pixel_at(fb, 0, HEIGHT - 1) != UNDER);
+    CHECK(pixel_at(fb, WIDTH - 1, HEIGHT - 1) != UNDER);
 
     Image_Destroy(cover);
     Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
-// Zero has to mean "leave the frame alone", as it does for every other knob,
-// so the nine presets that say nothing about a cover are untouched.
-typedef struct {
-    const char *name;
-    float opacity;
-    float size;
-} QuietCase;
-
-static int should_leave_the_frame_alone(const QuietCase *tc) {
+// A quarter of the way from the frame to the cover, and no further: the
+// geometry has to stay readable through it.
+static int should_blend_at_a_quarter(void) {
     Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
     Image *cover = flat_cover();
     CHECK_AND_FAIL(fb != NULL && cover != NULL);
 
-    FrameParams params = {
-        .visual = {.coverOpacity = tc->opacity, .coverSize = tc->size}};
     paint(fb, UNDER);
-    Sprite_Apply(fb, cover,
-                 Sprite_PlacementFor(&params, COVER, COVER, WIDTH, HEIGHT));
+    Sprite_Apply(fb, cover, Sprite_PlacementFor(COVER, COVER, WIDTH, HEIGHT));
 
-    CHECK(painted_pixels(fb) == 0);
+    // 0x20 under, 0xFF of cover, a quarter of the way along: 0x20 + (0xFF -
+    // 0x20) / 4 = 0x58. Within one, for the rounding.
+    Color middle = pixel_at(fb, WIDTH / 2, HEIGHT / 2);
+    unsigned red = (middle >> 16) & 0xFFu;
+    CHECK(red >= 0x57u && red <= 0x59u);
+
+    // The cover has no green or blue, so those channels fall a quarter of
+    // the way towards nothing rather than staying put.
+    unsigned green = (middle >> 8) & 0xFFu;
+    CHECK(green >= 0x17u && green <= 0x19u);
 
     Image_Destroy(cover);
     Framebuffer_Destroy(fb);
@@ -100,180 +92,91 @@ static int should_leave_the_frame_alone_without_a_cover(void) {
     Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
     CHECK_AND_FAIL(fb != NULL);
 
-    FrameParams params = {.visual = {.coverOpacity = 1.0f, .coverSize = 0.5f}};
     paint(fb, UNDER);
-    Sprite_Apply(fb, NULL,
-                 Sprite_PlacementFor(&params, COVER, COVER, WIDTH, HEIGHT));
+    Sprite_Apply(fb, NULL, Sprite_PlacementFor(COVER, COVER, WIDTH, HEIGHT));
 
-    CHECK(painted_pixels(fb) == 0);
+    CHECK(untouched_pixels(fb) == WIDTH * HEIGHT);
     Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
-// Half solid is half way between the frame and the cover, not one or the
-// other: a sprite that could only be on or off would be no use for fading.
-static int should_blend_a_partly_solid_cover(void) {
+// The cover's proportions survive being made to fill a frame of another
+// shape: it is scaled by one number, not stretched to fit. Squaring up a
+// rectangular cover is the mistake that stays invisible on the square covers
+// most tracks carry.
+typedef struct {
+    const char *name;
+    int coverWidth, coverHeight;
+} ShapeCase;
+
+static int should_keep_the_covers_proportions(const ShapeCase *tc) {
+    SpritePlacement placement =
+        Sprite_PlacementFor(tc->coverWidth, tc->coverHeight, WIDTH, HEIGHT);
+
+    float wanted = (float)tc->coverWidth / (float)tc->coverHeight;
+    float got = placement.halfWidth / placement.halfHeight;
+    CHECK(fabsf(got - wanted) < 0.001f);
+
+    // And it still covers the frame in both directions, whichever way it had
+    // to be scaled to get there.
+    CHECK(placement.halfWidth * 2.0f >= (float)WIDTH - 1.0f);
+    CHECK(placement.halfHeight * 2.0f >= (float)HEIGHT - 1.0f);
+    return CHECK_RESULT();
+}
+
+// Filling rather than fitting: a cover of the wrong shape overhangs the
+// frame and is cropped, instead of leaving bars down the sides.
+static int should_crop_rather_than_letterbox(void) {
     Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
-    Image *cover = flat_cover();
+    // Twice as wide as it is tall, against a frame that is 4:3.
+    Image *cover = flat_cover_of(16, 8);
     CHECK_AND_FAIL(fb != NULL && cover != NULL);
 
-    FrameParams params = {.visual = {.coverOpacity = 0.5f, .coverSize = 0.5f}};
     paint(fb, UNDER);
-    Sprite_Apply(fb, cover,
-                 Sprite_PlacementFor(&params, COVER, COVER, WIDTH, HEIGHT));
+    Sprite_Apply(fb, cover, Sprite_PlacementFor(16, 8, WIDTH, HEIGHT));
 
-    Color middle = pixel_at(fb, WIDTH / 2, HEIGHT / 2);
-    unsigned red = (middle >> 16) & 0xFFu;
-    CHECK(middle != COVER_COLOUR);
-    CHECK(middle != UNDER);
-    CHECK(red > 0x30u && red < 0xD0u);
+    CHECK(untouched_pixels(fb) == 0);
+
+    SpritePlacement placement = Sprite_PlacementFor(16, 8, WIDTH, HEIGHT);
+    // Height is what had to stretch to cover, so the width overhangs.
+    CHECK(placement.halfWidth * 2.0f > (float)WIDTH);
 
     Image_Destroy(cover);
     Framebuffer_Destroy(fb);
     return CHECK_RESULT();
 }
 
-// The cover's proportions survive. A cover twice as wide as it is tall has
-// to come out twice as wide on screen: scaling both sides to one number
-// would square it up, which is the mistake that is invisible on the square
-// covers most tracks carry.
-static int should_keep_the_covers_proportions(void) {
-    FrameParams params = {.visual = {.coverOpacity = 1.0f, .coverSize = 0.5f}};
+// The whole point of the rewrite: the backdrop holds still. Nothing about
+// where it lands depends on the music or the clock, so there is nothing for
+// a frame to pass in -- which is checked here by the signature taking only
+// sizes, and by the same sizes always giving the same answer.
+static int should_not_move_between_frames(void) {
+    SpritePlacement first = Sprite_PlacementFor(COVER, COVER, WIDTH, HEIGHT);
+    SpritePlacement later = Sprite_PlacementFor(COVER, COVER, WIDTH, HEIGHT);
 
-    SpritePlacement square = Sprite_PlacementFor(&params, 8, 8, WIDTH, HEIGHT);
-    SpritePlacement wide = Sprite_PlacementFor(&params, 16, 8, WIDTH, HEIGHT);
+    CHECK(first.centreX == later.centreX);
+    CHECK(first.centreY == later.centreY);
+    CHECK(first.halfWidth == later.halfWidth);
+    CHECK(first.halfHeight == later.halfHeight);
+    CHECK(first.weight == later.weight);
 
-    CHECK(fabsf(square.halfWidth - square.halfHeight) < 0.001f);
-    CHECK(fabsf(wide.halfWidth - 2.0f * wide.halfHeight) < 0.001f);
-    // The height is the knob either way, so only the width changed.
-    CHECK(fabsf(wide.halfHeight - square.halfHeight) < 0.001f);
+    // Centred, and at the one weight the module names.
+    CHECK(fabsf(first.centreX - ((float)WIDTH - 1.0f) / 2.0f) < 0.001f);
+    CHECK(fabsf(first.centreY - ((float)HEIGHT - 1.0f) / 2.0f) < 0.001f);
+    CHECK(first.weight == (int)(SPRITE_OPACITY * FRAMEBUFFER_OPAQUE + 0.5f));
     return CHECK_RESULT();
 }
 
-// The music moves it: a beat makes it more solid, bass swells it, mids turn
-// it. And solidity never passes what the preset asked for, or a loud passage
-// would blot the frame out with a knob that said "half visible".
-static int should_be_driven_by_the_music(void) {
-    VisualKnobs knobs = {
-        .coverOpacity = 0.5f, .coverSize = 0.4f, .audioGain = 1.0f};
-    FrameParams quiet = {.visual = knobs};
-    FrameParams thumping = {
-        .visual = knobs,
-        .audio = {.bass = 1.0f, .mid = 1.0f, .beat = true, .beatPulse = 1.0f}};
-
-    SpritePlacement still =
-        Sprite_PlacementFor(&quiet, COVER, COVER, WIDTH, HEIGHT);
-    SpritePlacement driven =
-        Sprite_PlacementFor(&thumping, COVER, COVER, WIDTH, HEIGHT);
-
-    CHECK(driven.weight > still.weight);
-    CHECK(driven.halfHeight > still.halfHeight);
-    CHECK(fabsf(driven.radians) > fabsf(still.radians));
-
-    // Half solid, so never past half of the frame's full weight.
-    CHECK(driven.weight <= FRAMEBUFFER_OPAQUE / 2 + 1);
-
-    // And on the beat it reaches the knob in full rather than stopping short.
-    FrameParams solid = {
-        .visual = {.coverOpacity = 1.0f, .coverSize = 0.4f, .audioGain = 1.0f},
-        .audio = {.beatPulse = 1.0f}};
-    SpritePlacement peak =
-        Sprite_PlacementFor(&solid, COVER, COVER, WIDTH, HEIGHT);
-    CHECK(peak.weight == FRAMEBUFFER_OPAQUE);
-    return CHECK_RESULT();
-}
-
-// Turning it moves pixels about without changing how much of the frame it
-// covers, give or take the edges.
-static int should_turn_without_changing_how_much_it_covers(void) {
-    Framebuffer *straight = Framebuffer_Create(WIDTH, HEIGHT);
-    Framebuffer *turned = Framebuffer_Create(WIDTH, HEIGHT);
-    Image *cover = flat_cover();
-    CHECK_AND_FAIL(straight != NULL && turned != NULL && cover != NULL);
-
-    FrameParams params = {.visual = {.coverOpacity = 1.0f, .coverSize = 0.5f}};
-    paint(straight, UNDER);
-    paint(turned, UNDER);
-
-    SpritePlacement flat =
-        Sprite_PlacementFor(&params, COVER, COVER, WIDTH, HEIGHT);
-    SpritePlacement tilted = flat;
-    tilted.radians = 0.6f;
-
-    Sprite_Apply(straight, cover, flat);
-    Sprite_Apply(turned, cover, tilted);
-
-    int before = painted_pixels(straight);
-    int after = painted_pixels(turned);
-    CHECK_AND_FAIL(before > 0 && after > 0);
-    // Within a quarter: a rotated square covers the same area, but its edge
-    // pixels land differently.
-    CHECK(after > before * 3 / 4 && after < before * 5 / 4);
-
-    // And it really did move: the two frames are not the same picture.
-    bool differs = false;
-    for (int y = 0; y < HEIGHT && !differs; y++)
-        for (int x = 0; x < WIDTH && !differs; x++)
-            differs = pixel_at(straight, x, y) != pixel_at(turned, x, y);
-    CHECK(differs);
-
-    Image_Destroy(cover);
-    Framebuffer_Destroy(turned);
-    Framebuffer_Destroy(straight);
-    return CHECK_RESULT();
-}
-
-// Adding light instead of blending, which is what makes a cover glow out of
-// a dark frame rather than sit in a panel on it.
-static int should_add_light_when_asked(void) {
-    Framebuffer *fb = Framebuffer_Create(WIDTH, HEIGHT);
-    Image *cover = flat_cover();
-    CHECK_AND_FAIL(fb != NULL && cover != NULL);
-
-    FrameParams params = {.visual = {.coverOpacity = 1.0f,
-                                     .coverSize = 0.5f,
-                                     .coverAdditive = true}};
-    paint(fb, UNDER);
-    Sprite_Apply(fb, cover,
-                 Sprite_PlacementFor(&params, COVER, COVER, WIDTH, HEIGHT));
-
-    // The frame's own grey is still in there, with some of the cover's red
-    // added on top -- SOME, scaled by how solid the cover is, not all of it.
-    // Adding the full colour every frame would saturate the frame to white
-    // inside the feedback loop however faint the preset asked for.
-    Color middle = pixel_at(fb, WIDTH / 2, HEIGHT / 2);
-    unsigned red = (middle >> 16) & 0xFFu;
-    CHECK(red > 0x20u);
-    CHECK(red < 0xFFu);
-    // Light only lands in the channels the cover has, so the grey's own
-    // green and blue are untouched.
-    CHECK(((middle >> 8) & 0xFFu) == 0x20u);
-    CHECK((middle & 0xFFu) == 0x20u);
-
-    // On the beat it is fully solid, so the whole of the cover's red goes in
-    // and the channel saturates.
-    FrameParams onTheBeat = {.visual = {.coverOpacity = 1.0f,
-                                        .coverSize = 0.5f,
-                                        .coverAdditive = true,
-                                        .audioGain = 1.0f},
-                             .audio = {.beatPulse = 1.0f}};
-    paint(fb, UNDER);
-    Sprite_Apply(fb, cover,
-                 Sprite_PlacementFor(&onTheBeat, COVER, COVER, WIDTH, HEIGHT));
-    CHECK(((pixel_at(fb, WIDTH / 2, HEIGHT / 2) >> 16) & 0xFFu) == 0xFFu);
-
-    Image_Destroy(cover);
-    Framebuffer_Destroy(fb);
-    return CHECK_RESULT();
-}
-
-static int should_abort_without_a_framebuffer(void) {
+static int should_abort_on_a_size_that_cannot_be_placed(void) {
     Image *cover = flat_cover();
     CHECK_AND_FAIL(cover != NULL);
     SpritePlacement placement = {
         .halfWidth = 4.0f, .halfHeight = 4.0f, .weight = FRAMEBUFFER_OPAQUE};
     CHECK_ABORTS(Sprite_Apply(NULL, cover, placement));
-    CHECK_ABORTS(Sprite_PlacementFor(NULL, COVER, COVER, WIDTH, HEIGHT));
+    CHECK_ABORTS(Sprite_PlacementFor(0, COVER, WIDTH, HEIGHT));
+    CHECK_ABORTS(Sprite_PlacementFor(COVER, 0, WIDTH, HEIGHT));
+    CHECK_ABORTS(Sprite_PlacementFor(COVER, COVER, 0, HEIGHT));
+    CHECK_ABORTS(Sprite_PlacementFor(COVER, COVER, WIDTH, 0));
     Image_Destroy(cover);
     return CHECK_RESULT();
 }
@@ -302,21 +205,16 @@ static int should_run_through_a_chain(void) {
     CHECK_AND_FAIL(chain != NULL);
 
     paint(fb, UNDER);
-    FrameContext frame = {
-        .params = {.visual = {.coverOpacity = 1.0f, .coverSize = 0.5f},
-                   .cover = cover},
-        .previous = previous};
+    FrameContext frame = {.params = {.cover = cover}, .previous = previous};
     PluginChain_Render(chain, fb, &frame);
-    CHECK(painted_pixels(fb) > 0);
+    CHECK(untouched_pixels(fb) == 0);
 
     // And with no cover on the frame it does nothing, rather than reaching
     // for a pointer that is not there.
     paint(fb, UNDER);
-    FrameContext bare = {
-        .params = {.visual = {.coverOpacity = 1.0f, .coverSize = 0.5f}},
-        .previous = previous};
+    FrameContext bare = {.previous = previous};
     PluginChain_Render(chain, fb, &bare);
-    CHECK(painted_pixels(fb) == 0);
+    CHECK(untouched_pixels(fb) == WIDTH * HEIGHT);
 
     PluginChain_Destroy(chain);
     Image_Destroy(cover);
@@ -326,22 +224,20 @@ static int should_run_through_a_chain(void) {
 }
 
 int main(void) {
-    CHECK_RUN(should_lay_the_cover_into_the_frame);
-
-    static const QuietCase quiet[] = {
-        {"no opacity", 0.0f, 0.5f},
-        {"no size", 1.0f, 0.0f},
-        {"neither", 0.0f, 0.0f},
-    };
-    CHECK_EACH_CASE(quiet, should_leave_the_frame_alone);
-
+    CHECK_RUN(should_fill_the_whole_frame);
+    CHECK_RUN(should_blend_at_a_quarter);
     CHECK_RUN(should_leave_the_frame_alone_without_a_cover);
-    CHECK_RUN(should_blend_a_partly_solid_cover);
-    CHECK_RUN(should_keep_the_covers_proportions);
-    CHECK_RUN(should_be_driven_by_the_music);
-    CHECK_RUN(should_turn_without_changing_how_much_it_covers);
-    CHECK_RUN(should_add_light_when_asked);
-    CHECK_RUN(should_abort_without_a_framebuffer);
+
+    static const ShapeCase shapes[] = {
+        {.name = "a square cover", .coverWidth = 8, .coverHeight = 8},
+        {.name = "wider than it is tall", .coverWidth = 16, .coverHeight = 8},
+        {.name = "taller than it is wide", .coverWidth = 8, .coverHeight = 16},
+    };
+    CHECK_EACH_CASE(shapes, should_keep_the_covers_proportions);
+
+    CHECK_RUN(should_crop_rather_than_letterbox);
+    CHECK_RUN(should_not_move_between_frames);
+    CHECK_RUN(should_abort_on_a_size_that_cannot_be_placed);
     CHECK_RUN(should_describe_itself_as_a_plugin);
     CHECK_RUN(should_run_through_a_chain);
     return CHECK_RESULT();

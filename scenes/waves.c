@@ -117,17 +117,12 @@ const ScenePreset *Waves_Ring(void) {
                  .camera = &FLAT_CAMERA,
                  // Pulled inward and turned, which sends the trail spiralling
                  // into the middle behind the live ring.
-                 // A big cover behind the ring, which the inward zoom
-                 // pulls into the middle: the ring draws around it and the
-                 // trail swallows it.
                  .visual = {.zoomRate = -0.012f,
                             .spin = 0.012f,
                             .fade = 0.06f,
                             .blurPasses = 1,
                             .paletteDrift = 0.05f,
-                            .audioGain = 1.0f,
-                            .coverOpacity = 0.60f,
-                            .coverSize = 0.55f}}};
+                            .audioGain = 1.0f}}};
     return &preset;
 }
 

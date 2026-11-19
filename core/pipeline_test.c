@@ -68,6 +68,22 @@ static const Plugin COPY_PREVIOUS = {.name = "copy previous",
                                      .Render = fake_copy_previous,
                                      .Destroy = fake_destroy};
 
+// A named fake overlay: half way to white, every pixel, every frame. Half
+// is the point -- if the overlay were fed back it would blend with itself
+// and climb towards white, and a fixed weight could not be told apart from
+// an accumulating one by looking at a single frame.
+static void fake_half_white(void *state, Framebuffer *fb,
+                            const FrameContext *frame) {
+    (void)state, (void)frame;
+    for (int y = 0; y < Framebuffer_Height(fb); y++)
+        for (int x = 0; x < Framebuffer_Width(fb); x++)
+            Framebuffer_BlendPixel(fb, (Pixel){x, y}, 0xFFFFFF,
+                                   FRAMEBUFFER_OPAQUE / 2);
+}
+
+static const Plugin HALF_WHITE = {.name = "half white",
+                                  .Render = fake_half_white};
+
 static void *failing_create(int width, int height) {
     (void)width, (void)height;
     return NULL;
@@ -80,7 +96,7 @@ static const Plugin BROKEN = {.name = "broken",
 
 // The scene has to reach the frame, effects or no effects.
 static int should_render_the_scene(void) {
-    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, NULL, 0);
+    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, NULL, 0, NULL);
     CHECK_AND_FAIL(pipeline != NULL);
     SceneNode quad = quad_node();
     FrameParams params = {0};
@@ -97,7 +113,7 @@ static int should_render_the_scene(void) {
 // Without effects nothing carries the old image over, so each frame has to
 // start black -- otherwise the frame from two buffers ago would show through.
 static int should_start_black_without_effects(void) {
-    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, NULL, 0);
+    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, NULL, 0, NULL);
     CHECK_AND_FAIL(pipeline != NULL);
     SceneNode quad = quad_node();
     SceneNode nothing = empty_node();
@@ -122,7 +138,7 @@ static int should_start_black_without_effects(void) {
 static int should_hand_the_previous_frame_to_the_effects(void) {
     fakeRenders = fakeDestroys = 0;
     static const Plugin *const effects[] = {&COPY_PREVIOUS};
-    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, effects, 1);
+    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, effects, 1, NULL);
     CHECK_AND_FAIL(pipeline != NULL);
     SceneNode quad = quad_node();
     SceneNode nothing = empty_node();
@@ -146,7 +162,7 @@ static int should_hand_the_previous_frame_to_the_effects(void) {
 // trail rather than being warped along with it.
 static int should_draw_the_scene_over_the_effects(void) {
     static const Plugin *const effects[] = {&COPY_PREVIOUS};
-    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, effects, 1);
+    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, effects, 1, NULL);
     CHECK_AND_FAIL(pipeline != NULL);
     SceneNode quad = quad_node();
     quad.color = RED;
@@ -166,7 +182,7 @@ static int should_draw_the_scene_over_the_effects(void) {
 // than leave a half-built one running.
 static int should_fail_when_an_effect_cannot_start(void) {
     static const Plugin *const effects[] = {&BROKEN};
-    CHECK(Pipeline_Create(WIDTH, HEIGHT, effects, 1) == NULL);
+    CHECK(Pipeline_Create(WIDTH, HEIGHT, effects, 1, NULL) == NULL);
     return CHECK_RESULT();
 }
 
@@ -180,13 +196,70 @@ static int should_tolerate_destroying_null(void) {
 // prints the reason and returns NULL. Claiming a plugin list that is not
 // there is a caller bug, and that does abort.
 static int should_refuse_a_bad_size(void) {
-    CHECK(Pipeline_Create(0, HEIGHT, NULL, 0) == NULL);
-    CHECK(Pipeline_Create(WIDTH, -1, NULL, 0) == NULL);
-    CHECK_ABORTS(Pipeline_Create(WIDTH, HEIGHT, NULL, 1));
+    CHECK(Pipeline_Create(0, HEIGHT, NULL, 0, NULL) == NULL);
+    CHECK(Pipeline_Create(WIDTH, -1, NULL, 0, NULL) == NULL);
+    CHECK_ABORTS(Pipeline_Create(WIDTH, HEIGHT, NULL, 1, NULL));
+    return CHECK_RESULT();
+}
+
+// The whole reason the overlay slot exists. An effect in the chain is laid
+// down again on top of its own warped output every frame, so a half-solid
+// white creeps towards white; an overlay lands on a COPY, so the frame it
+// is given back is the same every time no matter how long the show runs.
+static int should_not_feed_the_overlay_back(void) {
+    // An effect that carries the last frame over, so there IS a feedback
+    // path for the overlay to leak into. With no effects at all the pipeline
+    // clears to black every frame and this test cannot fail however wrong
+    // the overlay slot is -- which is exactly what it did at first.
+    const Plugin *const effects[] = {&COPY_PREVIOUS};
+    Pipeline *pipeline =
+        Pipeline_Create(WIDTH, HEIGHT, effects, 1, &HALF_WHITE);
+    CHECK_AND_FAIL(pipeline != NULL);
+
+    SceneNode nothing = empty_node();
+    FrameParams params = {0};
+
+    const Framebuffer *first =
+        Pipeline_RenderFrame(pipeline, &nothing, &CAMERA, &params);
+    Color opening = Framebuffer_Pixels(first)[0];
+
+    // Ten more frames of the same overlay over the same empty scene.
+    Color latest = opening;
+    for (int frame = 0; frame < 10; frame++) {
+        const Framebuffer *shown =
+            Pipeline_RenderFrame(pipeline, &nothing, &CAMERA, &params);
+        latest = Framebuffer_Pixels(shown)[0];
+    }
+
+    CHECK(latest == opening);
+    // Half way from black to white, and still there after eleven frames.
+    CHECK(((latest >> 16) & 0xFFu) >= 0x7Fu);
+    CHECK(((latest >> 16) & 0xFFu) <= 0x80u);
+
+    Pipeline_Destroy(pipeline);
+    return CHECK_RESULT();
+}
+
+// And with no overlay the pipeline hands back the frame it drew into, as it
+// always did -- the slot is optional, not a new requirement.
+static int should_work_without_an_overlay(void) {
+    Pipeline *pipeline = Pipeline_Create(WIDTH, HEIGHT, NULL, 0, NULL);
+    CHECK_AND_FAIL(pipeline != NULL);
+
+    SceneNode quad = quad_node();
+    FrameParams params = {0};
+    const Framebuffer *frame =
+        Pipeline_RenderFrame(pipeline, &quad, &CAMERA, &params);
+    CHECK_AND_FAIL(frame != NULL);
+    CHECK(count_pixels(frame, GREEN) > 0);
+
+    Pipeline_Destroy(pipeline);
     return CHECK_RESULT();
 }
 
 int main(void) {
+    CHECK_RUN(should_not_feed_the_overlay_back);
+    CHECK_RUN(should_work_without_an_overlay);
     CHECK_RUN(should_render_the_scene);
     CHECK_RUN(should_start_black_without_effects);
     CHECK_RUN(should_hand_the_previous_frame_to_the_effects);

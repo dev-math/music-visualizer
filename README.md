@@ -443,18 +443,19 @@ why an effect can be tested on its own by handing it two framebuffers and a stru
 | platform | `platform/speaker.h` | `Speaker_Open`, `Speaker_Feed`, `Speaker_PlayedSamples`, `Speaker_Close` |
 | platform | `platform/mpd.h` | `MpdState`, `MpdStatus`, `MpdPicture`, `MpdPictureHeader`, `MPD_PATH_MAX`, `MPD_PICTURE_MAX`, `Mpd` (opaque), `Mpd_Connect`, `Mpd_Poll`, `Mpd_Close`, `Mpd_ParseStatus`, `Mpd_ReadPicture`, `Mpd_ParsePictureHeader` |
 | platform | `platform/encoder.h` | `Encoder` (opaque), `Encoder_Open`, `Encoder_WriteFrame`, `Encoder_Close` |
-| draw | `draw/framebuffer.h` | `Color`, `Pixel`, `BLACK`, `Framebuffer` (opaque), `Framebuffer_Create/Destroy/Clear/PutPixel/PutPixelDepth/Width/Height/Pixels` |
+| draw | `draw/framebuffer.h` | `Color`, `Pixel`, `BLACK`, `Framebuffer` (opaque), `Framebuffer_Create/Destroy/Clear/PutPixel/PutPixelDepth/Width/Height/Pixels/CopyFrom` |
 | draw | `draw/raster.h` | `Vertex`, `Draw_Line`, `Draw_TrianglePerimeter`, `Draw_FilledTriangle`, `Draw_FilledTriangleDepth` |
 | draw | `draw/ppm.h` | `PPM_Write` |
 | mesh | `mesh/model.h` | `Model`, `Face`, `FaceEdge`, `Model_ParseWavefrontObj`, `Model_FitToUnitBox`, `Model_Destroy` |
 | core | `core/features.h` | `AudioFeatures`, `FeatureTracker`, `FEATURES_WINDOW`, `FeatureTracker_Init/Update`, `FeatureTracker_UpdateWindows`, `FeatureTracker_Advance`, `Features_Spectrum`, `Features_Idle` |
 | core | `core/scene.h` | `SceneNode`, `ScenePose`, `SceneBinding`, `SceneCamera`, `FrameParams`, `SurfaceFunction`, `SceneNode_Pose`, `ScenePose_Transform`, `Scene_Render`, `SceneCamera_ViewProjection` |
 | core | `core/plugin.h` | `Plugin`, `FrameContext`, `PluginChain`, `PluginChain_Create/Render/Destroy` |
-| core | `core/pipeline.h` | `Pipeline`, `Pipeline_Create`, `Pipeline_RenderFrame`, `Pipeline_Destroy` |
+| core | `core/pipeline.h` | `Pipeline`, `Pipeline_Create` (effects plus an optional overlay that is never fed back), `Pipeline_RenderFrame`, `Pipeline_Destroy` |
 | effects | `effects/feedback.h` | `FeedbackWarp`, `Feedback_Sample`, `Feedback_Apply`, `Feedback_WarpFor`, `Feedback_Plugin` |
 | effects | `effects/blur.h` | `Blur_Apply`, `Blur_Plugin` |
+| effects | `effects/sprite.h` | `SPRITE_OPACITY`, `SpritePlacement`, `Sprite_PlacementFor`, `Sprite_Apply`, `Sprite_Plugin` |
 | effects | `effects/palette.h` | `PALETTE_STEPS`, `Palette_Map`, `Palette_Advance`, `Palette_Plugin` |
-| effects | `effects/registry.h` | `Effects_Default` |
+| effects | `effects/registry.h` | `Effects_Default`, `Effects_Overlay` |
 | app | `app/show.h` | `SHOW_FPS`, `FrameClock`, `FrameClock_Start/Advance`, `FrameSource`, `FrameSink`, `ShowInput`, `Show_Run` |
 | app | `app/follow.h` | `Follow` (opaque), `Follow_Create`, `Follow_Source`, `Follow_Destroy`, `Follow_ResolvePath` |
 | app | `app/render.h` | `RenderSource`, `RenderSink`, `RenderSource_Init`, `RenderSink_Init`, `Render_FramesFrom`, `Render_FramesTo` |
@@ -535,13 +536,20 @@ not quietly retune the whole visualizer.
 the one before it. `feedback.c` works out, for each pixel, where it came from in the previous
 frame — zoomed about the centre and turned a little — and samples that point bilinearly, then
 dims it; bass widens the zoom, the mids turn it and a beat kicks both, so the trail breathes
-with the music. `sprite.c` then lays the track's cover art into that frame — Milkdrop's custom
-sprite, turned, scaled and faded by the preset's knobs and the music, blended or added. It
-composites *inside* the loop on purpose, so the warp picks it up next frame and the cover zooms
-and trails with everything else rather than sitting on top like a label. `blur.c` softens the
+with the music. `blur.c` softens the
 result with two three-tap passes, which is what turns a stack of sharp copies into a glow. `palette.c` re-tints the whole frame, stepping to the next
 tint on each beat. Then the scene is drawn on top, so fresh geometry stays sharp while the
 trail it leaves is what warps and fades.
+
+Last, and deliberately *outside* all of that, `sprite.c` lays the track's cover art over the
+finished frame at a flat quarter weight, scaled to fill it, square on. This is Milkdrop's
+custom sprite with its per-frame code removed: driven by the music it read as a separate object
+tumbling in front of the scene, so nothing about it is driven at all. It goes in the pipeline's
+**overlay** slot, which renders onto a copy that is never fed back — an effect inside the loop
+is laid down again on its own warped output every frame, so a quarter-solid backdrop settles at
+about four fifths and whites the picture out. The burn-out guard in `scenes/registry_test.c`
+catches exactly that. The cover is not a preset knob: it belongs to the track, so every preset
+wears it.
 
 14. **The frame budget** (`core/pipeline.c`): the warp and the blur both touch every pixel,
 and measured at 1024x768 in the release build they cost 28 ms and 15 ms — far over the

@@ -35,21 +35,14 @@ typedef struct {
     int blurPasses;     // 0 leaves it sharp, 1 is the soft pass, 2 softer
     float paletteDrift; // tints walked per second even without a beat
     float audioGain;    // how hard the music modulates the motion; 1 is normal
-
-    // The track's cover art, laid into the frame as Milkdrop lays a sprite.
-    // Amounts like everything else here, so a preset that says nothing about
-    // a cover shows none -- and BOTH of the first two have to be set, since
-    // a picture that is invisible and a picture of no size are each nothing
-    // to look at.
-    // How solid the cover gets AT A BEAT; between beats it eases back to
-    // about three fifths of that, which is what makes it breathe with the
-    // music rather than just sit there. 0 shows no cover at all.
-    float coverOpacity;
-    float coverSize;      // of the frame's height it spans; 0.4 is a good start
-    float coverSpin;      // radians per second it turns on its own
-    float coverX, coverY; // where its middle sits; 0 is the centre, 1 an edge
-    bool coverAdditive;   // add its light into the frame instead of covering
 } VisualKnobs;
+
+// The cover art is deliberately NOT a knob. It is a property of the track
+// rather than of the look: whatever is playing, its picture fills the frame
+// behind the scene at one fixed, modest weight (effects/sprite.c). Making it
+// per-preset meant seven of ten presets silently showed nothing, and the
+// three that did each chose a different size, turn and opacity -- which read
+// as three bugs rather than one effect.
 
 // What a frame knows about the world. Everything the music can drive reads
 // its numbers from here.

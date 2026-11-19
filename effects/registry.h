@@ -9,4 +9,9 @@
 // than by changing anything below.
 const Plugin *const *Effects_Default(int *outCount);
 
+// The one effect that must NOT be fed back: the track's cover art, laid over
+// each finished frame at a fixed weight. Handed to Pipeline_Create as its
+// overlay, which is the slot for an effect that is shown and then forgotten.
+const Plugin *Effects_Overlay(void);
+
 #endif

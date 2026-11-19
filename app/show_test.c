@@ -85,7 +85,7 @@ typedef struct {
 // No effects and an empty group: the loop is what is under test, not the
 // picture, and an empty scene draws nothing at all.
 static bool stage_open(Stage *stage) {
-    stage->pipeline = Pipeline_Create(WIDTH, HEIGHT, NULL, 0);
+    stage->pipeline = Pipeline_Create(WIDTH, HEIGHT, NULL, 0, NULL);
     stage->root = (SceneNode){
         .name = "root", .kind = SCENE_NODE_GROUP, .rest = SCENE_POSE_REST};
     stage->camera =
