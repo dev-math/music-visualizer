@@ -6,6 +6,7 @@
 #include "platform/clock.h"
 #include "platform/decoder.h"
 #include "platform/mpd.h"
+#include "platform/stream.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -20,40 +21,31 @@ static const double POLL_SECONDS = 0.25;
 // print a connection error four times a second.
 static const double RETRY_SECONDS = 2.0;
 
+// How long the pipe may stay empty before the show treats it as silence. The
+// pipe carries about a third of a second, and the player writes to it in
+// chunks, so a gap of a frame or two is ordinary; half a second of nothing is
+// a player that has stopped.
+static const double SILENCE_SECONDS = 0.5;
+
 struct Follow {
     const char *host; // borrowed from argv
     int port;
-    const char *library;
+    const char *fifo; // borrowed from argv
 
     Mpd *mpd;
     MpdStatus status;
-    double statusAt;   // clock reading when the status was taken
     double nextPollAt; // clock reading of the next poll
 
+    Stream *stream;            // the sound itself, as the player plays it
     char loaded[MPD_PATH_MAX]; // the song we have already dealt with
-    AudioTrack track;          // empty when it could not be decoded
     Image *cover;              // its cover art, or NULL when it has none
     FeatureTracker tracker;
+    AudioFeatures heard; // what the windows that last arrived measured
+    double heardAt;      // clock reading when they did
 
     FrameClock clock;
     bool started;
 };
-
-bool Follow_ResolvePath(const char *library, const char *file, char *out,
-                        size_t size) {
-    assert(library != NULL && file != NULL && out != NULL && size > 0);
-
-    int written = snprintf(out, size, "%s/%s", library, file);
-    if (written < 0 || (size_t)written >= size) {
-        fprintf(stderr,
-                "ERROR: the path %s/%s does not fit in the %zu bytes this "
-                "program holds a path in\n",
-                library, file, size);
-        out[0] = '\0';
-        return false;
-    }
-    return true;
-}
 
 static void forget_connection(Follow *follow) {
     Mpd_Close(follow->mpd);
@@ -94,38 +86,36 @@ static Image *load_cover(Mpd *mpd, const char *uri, bool *outBroken) {
     return cover;
 }
 
-// A song we have not seen before has to be decoded, because MPD gives us its
-// name and not its samples. The name is recorded even when decoding fails --
-// a radio stream is not going to start working, and retrying it four times a
-// second would be worse than idling. False means the connection broke while
-// the cover was being read and the caller should drop it; this song keeps
-// whatever it got, rather than being decoded again on the next poll.
+// A song we have not seen before brings one thing with it: its cover. The
+// sound needs nothing done at all, because it is already arriving through the
+// pipe -- which is the whole reason this program no longer needs to reach the
+// song file, or even know where it lives.
+//
+// The name is recorded before the cover is fetched, so a song whose picture
+// cannot be read is not asked about again four times a second. False means
+// the connection broke while the cover was being read and the caller should
+// drop it.
+//
+// The feature tracker is deliberately NOT reset here. Its history is the last
+// second of sound, and through a pipe the sound runs on across a track change
+// exactly as it does out of the speakers; blanking it would dim the visuals
+// for a second at every song.
 static bool load_current_song(Follow *follow) {
     if (strcmp(follow->status.file, follow->loaded) == 0)
         return true;
 
-    AudioTrack_Destroy(&follow->track);
-    follow->track = (AudioTrack){0};
     // The cover goes with the track it came from. Freeing it here, before
     // the next one is fetched, is what stops the song that just ended
     // leaving its picture on screen over the song that just started.
     Image_Destroy(follow->cover);
     follow->cover = NULL;
-    FeatureTracker_Init(&follow->tracker);
     snprintf(follow->loaded, sizeof follow->loaded, "%s", follow->status.file);
     if (follow->status.file[0] == '\0')
         return true;
 
-    // Asked for before the audio and regardless of it: the picture does not
-    // come from the file, so a song this program cannot decode still wears
-    // the right cover over the idle animation.
     bool broken = false;
     follow->cover = load_cover(follow->mpd, follow->status.file, &broken);
-
-    char path[MPD_PATH_MAX * 2];
-    if (Follow_ResolvePath(follow->library, follow->status.file, path,
-                           sizeof path) &&
-        Decoder_LoadTrack(path, &follow->track))
+    if (!broken)
         fprintf(stderr, "following %s\n", follow->status.file);
     return !broken;
 }
@@ -133,49 +123,62 @@ static bool load_current_song(Follow *follow) {
 static void poll_mpd(Follow *follow, double now) {
     if (follow->mpd == NULL)
         follow->mpd = Mpd_Connect(follow->host, follow->port);
+    // Retried on the same schedule as the socket, and for the same reason:
+    // the player's pipe may well appear after this program started.
+    if (follow->stream == NULL)
+        follow->stream = Stream_Open(follow->fifo);
 
     bool answered =
         follow->mpd != NULL && Mpd_Poll(follow->mpd, &follow->status);
-    if (answered) {
-        follow->statusAt = now;
+    if (answered)
         answered = load_current_song(follow);
-    }
     if (!answered)
         forget_connection(follow);
 
-    follow->nextPollAt =
-        now + (follow->mpd != NULL ? POLL_SECONDS : RETRY_SECONDS);
+    bool ready = follow->mpd != NULL && follow->stream != NULL;
+    follow->nextPollAt = now + (ready ? POLL_SECONDS : RETRY_SECONDS);
 }
 
-// Where MPD is in the song right now: what it last told us, plus however
-// long ago that was -- but only while it is actually playing. A paused
-// player stays where it stopped.
-static double cursor_seconds(const Follow *follow, double now) {
-    if (follow->status.state != MPD_PLAYING)
-        return follow->status.elapsed;
-    return follow->status.elapsed + (now - follow->statusAt);
+// Takes whatever sound has arrived since the last frame and measures it.
+//
+// Every frame, not at the polling rate: the pipe holds about a third of a
+// second, so looking only four times a second would both show the sound late
+// and, on a slow frame, lose the part that did not fit. There is no cursor to
+// seek with here -- a pipe has no position, only "what has arrived" -- so a
+// seek, a crossfade or a skipped track needs no handling at all. It simply
+// sounds different the next frame.
+static void hear(Follow *follow, double now) {
+    if (follow->stream == NULL)
+        return;
+
+    const float *windows = NULL;
+    int count = Stream_Drain(follow->stream, FEATURES_WINDOW, &windows);
+    if (count == 0)
+        return;
+
+    // The rate the player was told to write at, which is the one rate this
+    // program works in.
+    follow->heard = FeatureTracker_UpdateWindows(&follow->tracker, windows,
+                                                 count, DECODER_SAMPLE_RATE);
+    follow->heardAt = now;
 }
 
 static void measure(Follow *follow, double now, FrameParams *outParams) {
     // Handed over before anything is measured, and so whatever the sound is
     // doing: the cover came from MPD rather than from the song file, so a
-    // track that could not be decoded still has its picture.
+    // track whose sound never arrives still has its picture.
     outParams->cover = follow->cover;
+    hear(follow, now);
 
-    if (follow->status.state == MPD_STOPPED || follow->track.sampleCount == 0) {
+    // Sound that stopped arriving is a player that stopped playing, was
+    // paused, or went away. Idling is the answer to all three, rather than
+    // holding the last window on screen for as long as the show runs.
+    if (now - follow->heardAt > SILENCE_SECONDS) {
         outParams->audio = Features_Idle(outParams->seconds);
         return;
     }
 
-    double at = cursor_seconds(follow, now) * follow->track.sampleRate;
-    if (at < 0.0 || at + FEATURES_WINDOW > follow->track.sampleCount) {
-        outParams->audio = Features_Idle(outParams->seconds);
-        return;
-    }
-
-    outParams->audio = FeatureTracker_Advance(
-        &follow->tracker, follow->track.samples, follow->track.sampleCount,
-        (int)at, follow->track.sampleRate);
+    outParams->audio = follow->heard;
     FrameParams_SetMusic(outParams, &follow->tracker);
 }
 
@@ -196,8 +199,8 @@ static bool follow_next(void *state, FrameParams *outParams) {
     return true;
 }
 
-Follow *Follow_Create(const char *host, int port, const char *library) {
-    assert(host != NULL && port > 0 && library != NULL);
+Follow *Follow_Create(const char *host, int port, const char *fifo) {
+    assert(host != NULL && port > 0 && fifo != NULL);
 
     Follow *follow = calloc(1, sizeof *follow);
     if (follow == NULL)
@@ -205,7 +208,7 @@ Follow *Follow_Create(const char *host, int port, const char *library) {
 
     follow->host = host;
     follow->port = port;
-    follow->library = library;
+    follow->fifo = fifo;
     FeatureTracker_Init(&follow->tracker);
     return follow;
 }
@@ -219,7 +222,7 @@ void Follow_Destroy(Follow *follow) {
     if (follow == NULL)
         return;
     Mpd_Close(follow->mpd);
+    Stream_Close(follow->stream);
     Image_Destroy(follow->cover);
-    AudioTrack_Destroy(&follow->track);
     free(follow);
 }

@@ -130,7 +130,7 @@ typedef struct {
     const char *track;     // NULL runs the idle animation
     const char *modelPath; // NULL draws the scene without a mesh
     bool followMpd;        // take the music from mpd instead of playing it
-    const char *library;   // the directory mpd's paths are relative to
+    const char *fifo;      // the pipe mpd writes the sound it plays into
     const char *videoPath; // write an mp4 instead of opening a window
     unsigned seed;         // fixes which presets come up, and in what order
     bool seedGiven;
@@ -139,10 +139,12 @@ typedef struct {
 static void print_usage(const char *program) {
     fprintf(stderr,
             "ERROR: usage %s [track.mp3] [--model file.obj]\n"
-            "            %s --mpd --library DIR [--model file.obj]\n"
+            "            %s --mpd [--fifo PIPE] [--model file.obj]\n"
             "            %s track.mp3 --render out.mp4 [--model file.obj]\n"
             "  --mpd    follows mpd's playback (MPD_HOST, MPD_PORT; default "
             "127.0.0.1:6600)\n"
+            "  --fifo   the pipe mpd's fifo output writes to (default "
+            "$XDG_RUNTIME_DIR/mpd-fifo/mpd.fifo)\n"
             "  --render writes a video instead of opening a window\n"
             "  --seed N fixes the order the presets come up in\n",
             program, program, program);
@@ -153,6 +155,22 @@ static void print_usage(const char *program) {
 static const char *mpd_host(void) {
     const char *host = getenv("MPD_HOST");
     return host != NULL && host[0] != '\0' ? host : "127.0.0.1";
+}
+
+// Where mpd's fifo output writes, unless the command line says otherwise.
+// There is no standard place for it -- the path is whatever mpd.conf says --
+// so the default is the one the README tells you to configure, under the
+// runtime directory the socket already lives in.
+static const char *mpd_fifo(const Options *options) {
+    static char path[256];
+    if (options->fifo != NULL)
+        return options->fifo;
+
+    const char *runtime = getenv("XDG_RUNTIME_DIR");
+    if (runtime == NULL || runtime[0] == '\0')
+        runtime = "/tmp";
+    snprintf(path, sizeof path, "%s/mpd-fifo/mpd.fifo", runtime);
+    return path;
 }
 
 static bool mpd_port(int *outPort) {
@@ -190,8 +208,8 @@ static bool parse_options(int argc, char **argv, Options *outOptions) {
         if (strcmp(argument, "--model") == 0) {
             if (!take_path(argc, argv, &i, &outOptions->modelPath))
                 return false;
-        } else if (strcmp(argument, "--library") == 0) {
-            if (!take_path(argc, argv, &i, &outOptions->library))
+        } else if (strcmp(argument, "--fifo") == 0) {
+            if (!take_path(argc, argv, &i, &outOptions->fifo))
                 return false;
         } else if (strcmp(argument, "--render") == 0) {
             if (!take_path(argc, argv, &i, &outOptions->videoPath))
@@ -228,13 +246,8 @@ static bool parse_options(int argc, char **argv, Options *outOptions) {
 // Flags that contradict each other are refused rather than quietly resolved,
 // so a command line never means something other than what it says.
 static bool options_are_consistent(const Options *options) {
-    if (options->followMpd && options->library == NULL) {
-        fprintf(stderr, "ERROR: --mpd needs --library DIR, the directory mpd "
-                        "plays from\n");
-        return false;
-    }
-    if (options->library != NULL && !options->followMpd) {
-        fprintf(stderr, "ERROR: --library only means something with --mpd\n");
+    if (options->fifo != NULL && !options->followMpd) {
+        fprintf(stderr, "ERROR: --fifo only means something with --mpd\n");
         return false;
     }
     if (options->videoPath != NULL && options->track == NULL) {
@@ -370,7 +383,7 @@ int main(int argc, char **argv) {
     const Model *mesh = options.modelPath != NULL ? &model : NULL;
 
     if (ok && options.followMpd) {
-        follow = Follow_Create(mpd_host(), port, options.library);
+        follow = Follow_Create(mpd_host(), port, mpd_fifo(&options));
         ok = follow != NULL;
     }
     if (ok && options.videoPath != NULL)

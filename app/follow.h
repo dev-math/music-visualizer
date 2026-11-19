@@ -5,31 +5,33 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-// Frames driven by someone else's music player. MPD says which file is
-// playing and how far into it; this decodes that file and measures the window
-// under the cursor, so the scene reacts to music this program never played.
-// Nothing here opens an audio device -- MPD is making the sound.
+// Frames driven by someone else's music player. Two channels, both from MPD:
+// its socket says what is playing and hands over the cover art, while its
+// `fifo` output carries the samples it is sending to the speakers. The scene
+// therefore reacts to music this program never played, never decoded and
+// never opened a file for. Nothing here opens an audio device -- MPD is
+// making the sound.
 //
-// It never ends a show. MPD being stopped, paused, unreachable or playing a
-// radio stream we cannot decode all fall back to the idle animation, and the
-// connection is retried: a visualiser that quit because the player was
-// stopped would be useless.
+// Taking the sound from the pipe rather than from the song file is what frees
+// this from the music library altogether: radio streams, files in formats
+// this program cannot decode and files it cannot even reach all look the
+// same through a pipe, because what arrives is what is being played. Seeking
+// and crossfading come for free for the same reason -- there is no cursor to
+// keep in step, only the sound of the moment.
+//
+// It never ends a show. MPD being stopped, paused or unreachable, and the
+// pipe being missing or silent, all fall back to the idle animation, and both
+// the socket and the pipe are retried: a visualiser that quit because the
+// player was stopped would be useless.
 typedef struct Follow Follow;
 
-// host and library are borrowed, not copied: they normally come from argv,
-// which outlives the show. MPD does not have to be running yet. Returns NULL
+// host and fifo are borrowed, not copied: they normally come from argv, which
+// outlives the show. Neither MPD nor its pipe has to exist yet. Returns NULL
 // only if memory ran out.
-Follow *Follow_Create(const char *host, int port, const char *library);
+Follow *Follow_Create(const char *host, int port, const char *fifo);
 
 FrameSource Follow_Source(Follow *follow);
 
 void Follow_Destroy(Follow *follow);
-
-// Where a song MPD named actually lives: its library directory joined to the
-// path MPD reports, which is relative to it. False, with nothing written, if
-// the two do not fit in `size`. Exposed so the joining rule can be checked
-// directly instead of inferred from a failed decode.
-bool Follow_ResolvePath(const char *library, const char *file, char *out,
-                        size_t size);
 
 #endif

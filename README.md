@@ -9,7 +9,7 @@ Made for a grade project at my bachelor class about Computer Graphics
 
 ```sh
 visualizer [track.mp3]                  # play a track and watch it
-visualizer --mpd --library DIR          # follow whatever mpd is playing
+visualizer --mpd                        # follow whatever mpd is playing
 visualizer track.mp3 --render out.mp4   # write a video instead of a window
 ```
 
@@ -19,7 +19,7 @@ visualizer track.mp3 --render out.mp4   # write a video instead of a window
 | `--model file.obj` | Shows that mesh instead of picking presets: the one case where you say what you want to look at. |
 | `--seed N` | Fixes which presets come up and in what order, so a run (or a render) can be repeated exactly. |
 | `--mpd` | Takes the music from [mpd](https://www.musicpd.org/) instead of playing it. `MPD_HOST` and `MPD_PORT` say where (default `127.0.0.1:6600`), the same variables every other mpd client uses. |
-| `--library DIR` | The directory mpd plays from. Required with `--mpd`, because mpd reports paths relative to its own music directory and does not reveal that directory over the network. The *audio* is read from there; the cover art is not, so a cover still appears when the library is out of reach. |
+| `--fifo PIPE` | The named pipe mpd's `fifo` output writes the sound it is playing into. Only means something with `--mpd`, and defaults to `$XDG_RUNTIME_DIR/mpd-fifo/mpd.fifo` — the path the dev-container recipe below configures. No music library is needed, or wanted: the sound and the cover both come from mpd. |
 | `--render out.mp4` | Renders every frame to a video with the track's audio muxed in, as fast as the machine manages, with no window and no audio device. Needs a track. |
 
 Without `--model` it behaves like Milkdrop: a **preset** is picked at random, held for
@@ -31,30 +31,63 @@ stopped, paused, unreachable or playing a stream that cannot be decoded all fall
 idle animation, and the connection is retried — a visualiser that quit because the player was
 paused would be useless. `Escape` or closing the window ends it.
 
-Following reads mpd's `status` and `currentsong` four times a second and advances the
-cursor with the monotonic clock in between, then decodes the file mpd names and measures the
-window under the cursor. mpd makes the sound; this program never opens an audio device in
-that mode. A song change costs one decode (the whole track is held in memory), which is a
-visible hitch on a large file.
+Following reaches mpd two ways at once, and **opens no song file at all**. Its socket is read
+four times a second for `status` and `currentsong` — which song is playing, and the bytes of
+its cover art. Its `fifo` audio output carries the samples it is sending to the speakers, and
+that pipe is drained **every frame**: it holds about a third of a second, so looking only four
+times a second would show the sound late and, on a slow frame, lose the part that did not fit.
+mpd makes the sound; this program never opens an audio device in that mode.
 
-The cover art does not come from the file. mpd reads the picture out of the song itself and
-hands over its bytes on request, so a song change also asks mpd for the cover: the picture
-works for music whose files this program cannot reach at all, and a track that fails to decode
-still shows the right cover over the idle animation.
+Taking the sound from the pipe rather than from the file is what frees this from the music
+library. A song change costs nothing — there is no decode, no track held in memory and no
+hitch on a large file — and seeking, crossfading and skipping need no handling whatsoever,
+because a pipe has no cursor to keep in step with. What arrives is what is being played, so a
+seek simply sounds different the next frame. Radio streams, formats this program cannot decode
+and files it cannot even reach all look the same through a pipe.
 
-Two runtime notes for the dev container: following mpd needs `--network=host`, since mpd
-listens on `127.0.0.1` and a container's loopback is its own, and the music library has to be
-bind-mounted at the path `--library` names if the audio is to be analysed — the cover art needs
-no such mount. Neither belongs in this repo. Put what applies to you everywhere in your personal
-devcontainer config, and what applies only to this checkout in `.devcontainer/local/extra.json`
-(gitignored, same shape, merged last so it wins):
+Nothing arriving for half a second is taken as silence and falls back to the idle animation,
+which covers pausing, stopping and mpd going away with one rule. Falling behind is handled by
+skipping rather than catching up: analysing a backlog of windows costs more than the frame it
+was meant to serve, and the newest sound is the one worth showing.
+
+The cover art does not come from the file either. mpd reads the picture out of the song itself
+and hands over its bytes on request, so a song change asks mpd for the cover.
+
+Following mpd from the dev container needs two things, and a music mount is not one of them.
+`--network=host`, because mpd listens on `127.0.0.1` and a container's loopback is its own; and
+the directory holding mpd's fifo bind-mounted, because a pipe is a file. Neither belongs in this
+repo. Put what applies to you everywhere in your personal devcontainer config, and what applies
+only to this checkout in `.devcontainer/local/extra.json` (gitignored, same shape, merged last
+so it wins):
 
 ```json
-{ "runArgs": ["--network=host"] }
+{
+  "runArgs": ["--network=host"],
+  "mounts": [
+    "source=${localEnv:XDG_RUNTIME_DIR}/mpd-fifo,target=/tmp/xdg/mpd-fifo,type=bind"
+  ]
+}
 ```
 
-Then `make dev-rebuild` — podman will not add a network to a running container in `pasta` mode,
-so it has to be there when the container is created. Rendering needs the `ffmpeg` binary, which lives in the `dev`
+The *directory* is mounted, not the pipe inside it, so mpd recreating the pipe does not leave a
+stale mount behind. Then `make dev-rebuild` — podman will not add a network to a running
+container in `pasta` mode, so it has to be there when the container is created.
+
+mpd has to be told to write that pipe, which is one output block in its own `mpd.conf` beside
+whatever it already plays through — mpd runs every output at once, so this does not disturb
+playback:
+
+```
+audio_output {
+    type "fifo"
+    name "visualizer"
+    path "/run/user/1000/mpd-fifo/mpd.fifo"
+    format "44100:16:2"
+}
+```
+
+The format is pinned because raw samples carry no header to learn it from, and it is the one
+this program reads. `mpc outputs` should then list `visualizer` as enabled. Rendering needs the `ffmpeg` binary, which lives in the `dev`
 image — after pulling a change that adds it, `make dev-rebuild` once.
 
 ## How to run
@@ -172,7 +205,9 @@ constructors in `math/mat4.h`. It depends on nothing, not even on the idea of a 
 a frame and reports the two keys the app understands; `speaker.c` plays a track and says how
 far playback has got; `clock.c` returns monotonic seconds; `decoder.c` turns an mp3 or m4a
 into samples with ffmpeg; `mpd.c` asks mpd what is playing over a socket and `mpd_picture.c`
-asks it for the cover art, which is the one reply that is bytes rather than text; `encoder.c` hands
+asks it for the cover art, which is the one reply that is bytes rather than text;
+`stream.c` reads the sound itself out of the named pipe mpd writes it to, which is the one
+audio source with no file and no cursor behind it; `encoder.c` hands
 frames to an ffmpeg child process to be encoded as a video. The two SDL files are the only
 ones that include an SDL header, and `decoder.c` and `encoder.c` are the only ones that
 mention ffmpeg — both libraries stop at this folder.
@@ -403,6 +438,7 @@ why an effect can be tested on its own by handing it two framebuffers and a stru
 | math | `math/mat4.h` | `Mat4`, `Mat4_Identity/Scale/Translation/RotationX/Y/Z/Perspective`, `Mat4_Multiply`, `Mat4_TransformPoint` |
 | platform | `platform/window.h` | `Window_Open`, `Window_Present`, `Window_PollEvent`, `Window_Close`, `WindowEvent` |
 | platform | `platform/clock.h` | `Clock_Seconds` |
+| platform | `platform/stream.h` | `Stream` (opaque), `STREAM_CAPACITY`, `STREAM_MAX_BLOCKS`, `STREAM_MAX_BLOCK`, `Stream_Open`, `Stream_Drain`, `Stream_Close` |
 | platform | `platform/decoder.h` | `AudioTrack`, `DECODER_SAMPLE_RATE`, `Decoder_LoadTrack`, `Decoder_LoadCover`, `Decoder_DecodeCover`, `AudioTrack_Destroy` |
 | platform | `platform/speaker.h` | `Speaker_Open`, `Speaker_Feed`, `Speaker_PlayedSamples`, `Speaker_Close` |
 | platform | `platform/mpd.h` | `MpdState`, `MpdStatus`, `MpdPicture`, `MpdPictureHeader`, `MPD_PATH_MAX`, `MPD_PICTURE_MAX`, `Mpd` (opaque), `Mpd_Connect`, `Mpd_Poll`, `Mpd_Close`, `Mpd_ParseStatus`, `Mpd_ReadPicture`, `Mpd_ParsePictureHeader` |
@@ -411,7 +447,7 @@ why an effect can be tested on its own by handing it two framebuffers and a stru
 | draw | `draw/raster.h` | `Vertex`, `Draw_Line`, `Draw_TrianglePerimeter`, `Draw_FilledTriangle`, `Draw_FilledTriangleDepth` |
 | draw | `draw/ppm.h` | `PPM_Write` |
 | mesh | `mesh/model.h` | `Model`, `Face`, `FaceEdge`, `Model_ParseWavefrontObj`, `Model_FitToUnitBox`, `Model_Destroy` |
-| core | `core/features.h` | `AudioFeatures`, `FeatureTracker`, `FEATURES_WINDOW`, `FeatureTracker_Init/Update`, `Features_Spectrum`, `Features_Idle` |
+| core | `core/features.h` | `AudioFeatures`, `FeatureTracker`, `FEATURES_WINDOW`, `FeatureTracker_Init/Update`, `FeatureTracker_UpdateWindows`, `FeatureTracker_Advance`, `Features_Spectrum`, `Features_Idle` |
 | core | `core/scene.h` | `SceneNode`, `ScenePose`, `SceneBinding`, `SceneCamera`, `FrameParams`, `SurfaceFunction`, `SceneNode_Pose`, `ScenePose_Transform`, `Scene_Render`, `SceneCamera_ViewProjection` |
 | core | `core/plugin.h` | `Plugin`, `FrameContext`, `PluginChain`, `PluginChain_Create/Render/Destroy` |
 | core | `core/pipeline.h` | `Pipeline`, `Pipeline_Create`, `Pipeline_RenderFrame`, `Pipeline_Destroy` |
@@ -458,7 +494,7 @@ The canvas representation start at (0,0) at goes to top-left to bottom-right (x,
 
 8. **Window** (`platform/window.c`): the only code that talks to SDL3. `Show_Run` asks `Pipeline_RenderFrame` for a frame and hands the pixels to the sink; the window sink gives them to `Window_Present`, which copies them into an SDL texture shown in a resizable window, scaled with letterboxing so the image keeps its aspect ratio. `W` toggles wireframe, `Esc` quits.
 
-9. **Audio in** (`platform/decoder.c`): ffmpeg decodes an mp3, m4a or wav into one float per sample, mixed to mono at 44.1 kHz, held in memory for the whole run. ffmpeg's types stop at that file; everything done with the samples afterwards is our own code.
+9. **Audio in** (`platform/decoder.c`, or `platform/stream.c` when following mpd): ffmpeg decodes an mp3, m4a or wav into one float per sample, mixed to mono at 44.1 kHz, held in memory for the whole run. Following mpd takes the same samples from a named pipe instead, a few windows at a time as they are played, with no file and no track in memory. ffmpeg's types stop at the decoder; everything done with the samples afterwards is our own code.
 `Decoder_LoadCover` pulls the track's cover art out of the same file — ffmpeg leaves it waiting
 as an attached picture, so it needs no decode loop — and the conversion from its JPEG colour
 (brightness plus two colour-difference channels, kept either at full resolution or at half in
