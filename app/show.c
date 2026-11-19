@@ -158,6 +158,7 @@ bool Show_Run(Pipeline *pipeline, const ShowPresets *presets,
     (void)sound;
 
     bool wireframe = false;
+    bool showCover = true;
     // The threshold starts at the base rather than zero, or the first frame
     // of any sound at all would read as a hit worth cutting on.
     PresetWalk walk = {.presets = presets,
@@ -184,6 +185,11 @@ bool Show_Run(Pipeline *pipeline, const ShowPresets *presets,
         const SceneLook *look = &presets->presets[walk.current].look;
         params.visual = look->visual;
         params.wireframe = wireframe;
+        // Dropped here rather than in the effect, because the effect already
+        // does nothing without a cover: one way of saying "no cover", not
+        // two.
+        if (!showCover)
+            params.cover = NULL;
         const Framebuffer *frame =
             Pipeline_RenderFrame(pipeline, look->root, look->camera, &params);
 
@@ -194,6 +200,8 @@ bool Show_Run(Pipeline *pipeline, const ShowPresets *presets,
             return true;
         if (input.toggleWireframe)
             wireframe = !wireframe;
+        if (input.toggleCover)
+            showCover = !showCover;
         consider_a_change(&walk, &params, input.nextPreset);
     }
 }

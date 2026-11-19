@@ -14,6 +14,10 @@ typedef struct {
     // cutting on. 0 is silence as far as the bands are concerned.
     float bands;
     int loudEvery; // 0 applies `bands` to every frame
+    // Handed over on every frame, as a real source does for the track it is
+    // playing. Never dereferenced here, only passed along, so a stand-in
+    // pointer is enough to see whether the loop let it through.
+    const Image *cover;
 } FakeCountdownSource;
 
 static bool FakeCountdownSource_Next(void *state, FrameParams *outParams) {
@@ -35,6 +39,8 @@ static bool FakeCountdownSource_Next(void *state, FrameParams *outParams) {
     outParams->audio.mid = level;
     outParams->audio.treble = level;
 
+    outParams->cover = source->cover;
+
     source->handed++;
     return true;
 }
@@ -45,11 +51,14 @@ static bool FakeCountdownSource_Next(void *state, FrameParams *outParams) {
 typedef struct {
     int presented;
     bool wireframeSeen[FRAME_LOG];
+    bool coverSeen[FRAME_LOG];
     // Each fake preset is given a zoomRate of its own index, so the knobs
     // the loop copied into the frame say which preset was up.
     float presetSeen[FRAME_LOG];
     int quitOn;
     int toggleWireframeOn;
+    int toggleCoverOn;
+    int toggleCoverAgainOn;
     int nextPresetOn;
     int failOn;
 } FakeRecordingSink;
@@ -63,12 +72,15 @@ static bool FakeRecordingSink_Present(void *state, const Framebuffer *fb,
 
     if (sink->presented < FRAME_LOG) {
         sink->wireframeSeen[sink->presented] = params->wireframe;
+        sink->coverSeen[sink->presented] = params->cover != NULL;
         sink->presetSeen[sink->presented] = params->visual.zoomRate;
     }
     sink->presented++;
 
     outInput->quit = sink->presented == sink->quitOn;
     outInput->toggleWireframe = sink->presented == sink->toggleWireframeOn;
+    outInput->toggleCover = sink->presented == sink->toggleCoverOn ||
+                            sink->presented == sink->toggleCoverAgainOn;
     outInput->nextPreset = sink->presented == sink->nextPresetOn;
     return sink->presented != sink->failOn;
 }
@@ -192,6 +204,51 @@ static int should_carry_input_into_the_following_frames(void) {
     CHECK(!sink.wireframeSeen[1]);
     CHECK(sink.wireframeSeen[2]);
     CHECK(sink.wireframeSeen[3]);
+    return CHECK_RESULT();
+}
+
+// The cover fills the whole frame, so it is the one effect that can hide
+// what you are trying to look at. Turning it off has to reach the frame even
+// though the SOURCE keeps handing one over -- the loop drops it, rather than
+// the source being asked to stop producing it.
+static int should_hide_and_show_the_cover_on_request(void) {
+    Stage stage;
+    CHECK_AND_FAIL(stage_open(&stage));
+
+    // Any non-NULL pointer: the loop only passes it along.
+    const Image *standIn = (const Image *)&stage;
+    FakeCountdownSource source = {.remaining = 5, .cover = standIn};
+    FakeRecordingSink sink = {.toggleCoverOn = 2};
+    bool completed = stage_run(&stage, &source, &sink);
+
+    Pipeline_Destroy(stage.pipeline);
+    CHECK(completed);
+    CHECK_AND_FAIL(sink.presented == 5);
+    CHECK(sink.coverSeen[0]);
+    CHECK(sink.coverSeen[1]);
+    CHECK(!sink.coverSeen[2]);
+    CHECK(!sink.coverSeen[3]);
+    return CHECK_RESULT();
+}
+
+// And off is not one-way: the same key brings it back.
+static int should_show_the_cover_again_on_a_second_press(void) {
+    Stage stage;
+    CHECK_AND_FAIL(stage_open(&stage));
+
+    const Image *standIn = (const Image *)&stage;
+    FakeCountdownSource source = {.remaining = 6, .cover = standIn};
+    FakeRecordingSink sink = {.toggleCoverOn = 1, .toggleCoverAgainOn = 3};
+    bool completed = stage_run(&stage, &source, &sink);
+
+    Pipeline_Destroy(stage.pipeline);
+    CHECK(completed);
+    CHECK_AND_FAIL(sink.presented == 6);
+    CHECK(sink.coverSeen[0]);  // before the first press
+    CHECK(!sink.coverSeen[1]); // hidden
+    CHECK(!sink.coverSeen[2]);
+    CHECK(sink.coverSeen[3]); // and back after the second
+    CHECK(sink.coverSeen[4]);
     return CHECK_RESULT();
 }
 
@@ -533,6 +590,8 @@ int main(void) {
     CHECK_RUN(should_stop_when_the_viewer_quits);
     CHECK_RUN(should_report_a_failing_sink);
     CHECK_RUN(should_carry_input_into_the_following_frames);
+    CHECK_RUN(should_hide_and_show_the_cover_on_request);
+    CHECK_RUN(should_show_the_cover_again_on_a_second_press);
     CHECK_RUN(should_reject_a_missing_piece);
     CHECK_RUN(should_stay_on_a_single_preset);
     CHECK_RUN(should_wait_for_a_beat_before_changing);

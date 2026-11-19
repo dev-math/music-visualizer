@@ -61,6 +61,8 @@ static WindowKey key_from_sdl(SDL_Keycode keycode) {
         return WINDOW_KEY_W;
     case SDLK_N:
         return WINDOW_KEY_N;
+    case SDLK_C:
+        return WINDOW_KEY_C;
     default:
         return WINDOW_KEY_OTHER;
     }

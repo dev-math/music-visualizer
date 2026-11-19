@@ -122,6 +122,8 @@ static bool window_present(void *state, const Framebuffer *fb,
             outInput->toggleWireframe = true;
         if (event.key == WINDOW_KEY_N)
             outInput->nextPreset = true;
+        if (event.key == WINDOW_KEY_C)
+            outInput->toggleCover = true;
     }
     return true;
 }

@@ -24,7 +24,7 @@ visualizer track.mp3 --render out.mp4   # write a video instead of a window
 
 Without `--model` it behaves like Milkdrop: a **preset** is picked at random, held for
 about 25 seconds, and then swapped for another one **on the next beat**, so the change lands
-with the music. `N` moves on at once, `W` toggles wireframe, `Esc` quits.
+with the music. `N` moves on at once, `W` toggles wireframe, `C` turns the album-cover backdrop off and on, `Esc` quits.
 
 **Playing** and **rendering** both end when the music ends. **Following** does not: mpd being
 stopped, paused, unreachable or playing a stream that cannot be decoded all fall back to the
@@ -493,7 +493,7 @@ The canvas representation start at (0,0) at goes to top-left to bottom-right (x,
    instead of showing one flat tone per facet. Once the projection has been multiplied in, the
    world transform cannot be recovered, which is why it is carried separately.
 
-8. **Window** (`platform/window.c`): the only code that talks to SDL3. `Show_Run` asks `Pipeline_RenderFrame` for a frame and hands the pixels to the sink; the window sink gives them to `Window_Present`, which copies them into an SDL texture shown in a resizable window, scaled with letterboxing so the image keeps its aspect ratio. `W` toggles wireframe, `Esc` quits.
+8. **Window** (`platform/window.c`): the only code that talks to SDL3. `Show_Run` asks `Pipeline_RenderFrame` for a frame and hands the pixels to the sink; the window sink gives them to `Window_Present`, which copies them into an SDL texture shown in a resizable window, scaled with letterboxing so the image keeps its aspect ratio. `W` toggles wireframe, `C` turns the cover backdrop off and on, `Esc` quits.
 
 9. **Audio in** (`platform/decoder.c`, or `platform/stream.c` when following mpd): ffmpeg decodes an mp3, m4a or wav into one float per sample, mixed to mono at 44.1 kHz, held in memory for the whole run. Following mpd takes the same samples from a named pipe instead, a few windows at a time as they are played, with no file and no track in memory. ffmpeg's types stop at the decoder; everything done with the samples afterwards is our own code.
 `Decoder_LoadCover` pulls the track's cover art out of the same file — ffmpeg leaves it waiting
@@ -549,7 +549,7 @@ tumbling in front of the scene, so nothing about it is driven at all. It goes in
 is laid down again on its own warped output every frame, so a quarter-solid backdrop settles at
 about four fifths and whites the picture out. The burn-out guard in `scenes/registry_test.c`
 catches exactly that. The cover is not a preset knob: it belongs to the track, so every preset
-wears it.
+wears it, and `C` turns it off.
 
 14. **The frame budget** (`core/pipeline.c`): the warp and the blur both touch every pixel,
 and measured at 1024x768 in the release build they cost 28 ms and 15 ms — far over the

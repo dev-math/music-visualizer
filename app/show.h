@@ -49,6 +49,10 @@ typedef struct {
     bool quit;
     bool toggleWireframe;
     bool nextPreset; // move on now, without waiting for the hold or a beat
+    // Hide the track's cover art, or show it again. A backdrop that fills
+    // the frame is the one effect that can hide what you are trying to look
+    // at, so it is the one with a key to turn it off.
+    bool toggleCover;
 } ShowInput;
 
 // Where a finished frame goes. It is handed the frame's parameters too, so a
