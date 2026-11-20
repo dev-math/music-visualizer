@@ -24,7 +24,17 @@ visualizer track.mp3 --render out.mp4   # write a video instead of a window
 
 Without `--model` it behaves like Milkdrop: a **preset** is picked at random, held for
 about 25 seconds, and then swapped for another one **on the next beat**, so the change lands
-with the music. `N` moves on at once, `W` toggles wireframe, `C` turns the album-cover backdrop off and on, `Esc` quits.
+with the music.
+
+The window takes four keys. They work the same whether a track is playing or mpd is being
+followed; a `--render` opens no window, so it has none of them.
+
+| Key | What it does |
+|---|---|
+| `N` | Next preset, now, without waiting out the hold or the next beat. |
+| `W` | Wireframe on and off: outlines instead of filled faces, which is how you see what a scene is actually made of. |
+| `C` | The album-cover backdrop off and on. It fills the frame behind the scene, so it is the one effect that can hide what you are trying to look at. |
+| `Esc` | Quits, the same as closing the window. |
 
 **Playing** and **rendering** both end when the music ends. **Following** does not: mpd being
 stopped, paused, unreachable or playing a stream that cannot be decoded all fall back to the
@@ -138,7 +148,7 @@ is involved: there is no server, no GPU API and no engine.
 
 ```mermaid
 flowchart TB
-    listener["<b>Listener</b><br/><i>[person]</i><br/>runs the program, presses W and Esc"]
+    listener["<b>Listener</b><br/><i>[person]</i><br/>runs the program, presses N, W, C and Esc"]
     obj[("<b>Wavefront OBJ file</b><br/><i>[file]</i><br/>the mesh to show")]
     music[("<b>Music</b><br/><i>[mp3 / m4a / wav]</i><br/>drives the animation")]
     app["<b>Visualizer</b><br/><i>[C17 program]</i><br/>rasterises every frame itself:<br/>no OpenGL, no engine"]
@@ -202,7 +212,7 @@ flowchart TB
 constructors in `math/mat4.h`. It depends on nothing, not even on the idea of a screen.
 
 **`platform/`** is the only door to the outside world. `window.c` opens the window, presents
-a frame and reports the two keys the app understands; `speaker.c` plays a track and says how
+a frame and reports the four keys the app understands; `speaker.c` plays a track and says how
 far playback has got; `clock.c` returns monotonic seconds; `decoder.c` turns an mp3 or m4a
 into samples with ffmpeg; `mpd.c` asks mpd what is playing over a socket and `mpd_picture.c`
 asks it for the cover art, which is the one reply that is bytes rather than text;
@@ -266,11 +276,11 @@ typedef struct {   // where the finished frame goes
 
 `Show_Run` asks the source for a frame's worth of numbers, renders it through the pipeline
 and hands it to the sink, which reports back what the viewer did (`quit`, a wireframe
-toggle). Running out of music ends the show and is *not* a failure; a sink that breaks —
-a dead pipe — is. `follow.c` is the mpd source, `render.c` is the fixed-rate source and the
-video sink, and the two that need SDL (playing a track through the speaker, and the window)
-stay in `main.c`. `FrameClock` lives here too, so every source quantises time to
-`SHOW_FPS` the same way.
+toggle, a preset change, a cover toggle). Running out of music ends the show and is *not*
+a failure; a sink that breaks — a dead pipe — is. `follow.c` is the mpd source, `render.c`
+is the fixed-rate source and the video sink, and the two that need SDL (playing a track
+through the speaker, and the window) stay in `main.c`. `FrameClock` lives here too, so every
+source quantises time to `SHOW_FPS` the same way.
 
 **`main.c`** holds no graphics at all: it reads the arguments, decides which source and sink
 the mode calls for, creates the model, the pipeline, the window or the encoder, and destroys
@@ -495,7 +505,7 @@ The canvas representation start at (0,0) at goes to top-left to bottom-right (x,
    instead of showing one flat tone per facet. Once the projection has been multiplied in, the
    world transform cannot be recovered, which is why it is carried separately.
 
-8. **Window** (`platform/window.c`): the only code that talks to SDL3. `Show_Run` asks `Pipeline_RenderFrame` for a frame and hands the pixels to the sink; the window sink gives them to `Window_Present`, which copies them into an SDL texture shown in a resizable window, scaled with letterboxing so the image keeps its aspect ratio. `W` toggles wireframe, `C` turns the cover backdrop off and on, `Esc` quits.
+8. **Window** (`platform/window.c`): the only code that talks to SDL3. `Show_Run` asks `Pipeline_RenderFrame` for a frame and hands the pixels to the sink; the window sink gives them to `Window_Present`, which copies them into an SDL texture shown in a resizable window, scaled with letterboxing so the image keeps its aspect ratio. `N` moves on to the next preset, `W` toggles wireframe, `C` turns the cover backdrop off and on, `Esc` quits.
 
 9. **Audio in** (`platform/decoder.c`, or `platform/stream.c` when following mpd): ffmpeg decodes an mp3, m4a or wav into one float per sample, mixed to mono at 44.1 kHz, held in memory for the whole run. Following mpd takes the same samples from a named pipe instead, a few windows at a time as they are played, with no file and no track in memory. ffmpeg's types stop at the decoder; everything done with the samples afterwards is our own code.
 `Decoder_LoadCover` pulls the track's cover art out of the same file — ffmpeg leaves it waiting
