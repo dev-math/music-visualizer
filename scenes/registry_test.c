@@ -195,6 +195,15 @@ static int should_draw_something_for_every_preset(void) {
                           .beatPulse = step % 12 == 0 ? 1.0f : 0.0f},
                 .cover = cover,
                 .visual = presets[at].look.visual};
+            // And its palette, which is where the white actually gets INTO
+            // the loop: the sprite is an overlay and is never fed back, but
+            // palette.c pulls every pixel towards the cover's colours from
+            // inside the chain, so the trail converges on them. Without
+            // this the guard watches the one path that cannot compound and
+            // misses the one that can -- and it caught a pull three times
+            // too strong the first time it was given a palette.
+            ImagePalette white = Image_Palette(cover);
+            FrameParams_SetPalette(&params, &white);
             FrameParams_SetMusic(&params, &tracker);
             frame = Pipeline_RenderFrame(pipeline, presets[at].look.root,
                                          presets[at].look.camera, &params);
@@ -240,10 +249,11 @@ static int should_not_burn_out_under_a_loud_signal(void) {
     FeatureTracker_Init(&tracker);
     FeatureTracker_Update(&tracker, samples, FEATURES_WINDOW, 44100);
 
-    // A white cover, which is the worst case there is for this: the sprite
-    // composites INSIDE the feedback loop, so whatever it lays down is
-    // warped and laid down again every frame. Without a cover on the frame
-    // the presets that wear one were not being tested here at all.
+    // A white cover, which is the worst case there is for this: it is the
+    // brightest thing a track can bring, and its palette is what the colour
+    // pass pulls the whole frame towards from inside the feedback loop.
+    // Without a cover on the frame the presets that wear one were not being
+    // tested here at all.
     Image *cover = Image_Create(16, 16);
     CHECK_AND_FAIL(cover != NULL);
     for (int i = 0; i < 16 * 16; i++)
@@ -264,6 +274,15 @@ static int should_not_burn_out_under_a_loud_signal(void) {
                           .beatPulse = step % 8 == 0 ? 1.0f : 0.0f},
                 .cover = cover,
                 .visual = presets[at].look.visual};
+            // And its palette, which is where the white actually gets INTO
+            // the loop: the sprite is an overlay and is never fed back, but
+            // palette.c pulls every pixel towards the cover's colours from
+            // inside the chain, so the trail converges on them. Without
+            // this the guard watches the one path that cannot compound and
+            // misses the one that can -- and it caught a pull three times
+            // too strong the first time it was given a palette.
+            ImagePalette white = Image_Palette(cover);
+            FrameParams_SetPalette(&params, &white);
             FrameParams_SetMusic(&params, &tracker);
             frame = Pipeline_RenderFrame(pipeline, presets[at].look.root,
                                          presets[at].look.camera, &params);

@@ -23,15 +23,18 @@ static bool render_next(void *state, FrameParams *outParams) {
         at, source->track->sampleRate);
     FrameParams_SetMusic(outParams, &source->tracker);
     outParams->cover = source->cover;
+    if (source->palette != NULL)
+        FrameParams_SetPalette(outParams, source->palette);
     source->frame++;
     return true;
 }
 
 void RenderSource_Init(RenderSource *source, const AudioTrack *track,
-                       const Image *cover) {
+                       const Image *cover, const ImagePalette *palette) {
     assert(source != NULL && track != NULL && track->sampleRate > 0);
 
-    *source = (RenderSource){.track = track, .cover = cover};
+    *source =
+        (RenderSource){.track = track, .cover = cover, .palette = palette};
     FeatureTracker_Init(&source->tracker);
 }
 

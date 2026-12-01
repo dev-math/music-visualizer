@@ -23,7 +23,7 @@ static bool make_track(AudioTrack *track, int sampleCount) {
 
 static int count_frames(AudioTrack *track) {
     RenderSource source;
-    RenderSource_Init(&source, track, NULL);
+    RenderSource_Init(&source, track, NULL, NULL);
     FrameSource frames = Render_FramesFrom(&source);
 
     int counted = 0;
@@ -63,7 +63,7 @@ static int should_place_each_frame_at_its_own_moment(void) {
     CHECK_AND_FAIL(make_track(&track, RATE));
 
     RenderSource source;
-    RenderSource_Init(&source, &track, NULL);
+    RenderSource_Init(&source, &track, NULL, NULL);
     FrameSource frames = Render_FramesFrom(&source);
 
     for (int frame = 0; frame < 10; frame++) {
@@ -86,7 +86,7 @@ static int should_measure_the_same_music_the_same_way_twice(void) {
     float bass[2][CHECKED];
     for (int pass = 0; pass < 2; pass++) {
         RenderSource source;
-        RenderSource_Init(&source, &track, NULL);
+        RenderSource_Init(&source, &track, NULL, NULL);
         FrameSource frames = Render_FramesFrom(&source);
         for (int frame = 0; frame < CHECKED; frame++) {
             FrameParams params = {0};
@@ -101,10 +101,10 @@ static int should_measure_the_same_music_the_same_way_twice(void) {
     return CHECK_RESULT();
 }
 
-// The cover has to reach the frame, in a render as much as in the window:
-// each of the three run modes hands it over on its own, so each one can be
-// forgotten on its own. A render that silently lost the cover would only
-// show up in the finished video.
+// The cover and its colours have to reach the frame, in a render as much as
+// in the window: each of the three run modes hands them over on its own, so
+// each one can be forgotten on its own. A render that silently lost the
+// cover would only show up in the finished video.
 static int should_hand_the_cover_to_the_frame(void) {
     AudioTrack track;
     CHECK_AND_FAIL(make_track(&track, RATE));
@@ -112,22 +112,26 @@ static int should_hand_the_cover_to_the_frame(void) {
     Image *cover = Image_Create(4, 4);
     CHECK_AND_FAIL(cover != NULL);
 
+    ImagePalette colours = {.colours = {0xFF0000, 0x0000FF}, .count = 2};
     RenderSource source;
-    RenderSource_Init(&source, &track, cover);
+    RenderSource_Init(&source, &track, cover, &colours);
     FrameSource frames = Render_FramesFrom(&source);
 
     FrameParams params = {0};
     CHECK_AND_FAIL(frames.Next(frames.state, &params));
     CHECK(params.cover == cover);
+    CHECK(params.palette.count == 2);
+    CHECK(params.palette.colours[0] == 0xFF0000);
 
     // And with no cover the frame simply has none, rather than something
     // left over from whatever the struct was initialised with.
     RenderSource bare;
-    RenderSource_Init(&bare, &track, NULL);
+    RenderSource_Init(&bare, &track, NULL, NULL);
     FrameSource plain = Render_FramesFrom(&bare);
     FrameParams second = {0};
     CHECK_AND_FAIL(plain.Next(plain.state, &second));
     CHECK(second.cover == NULL);
+    CHECK(second.palette.count == 0);
 
     Image_Destroy(cover);
     AudioTrack_Destroy(&track);

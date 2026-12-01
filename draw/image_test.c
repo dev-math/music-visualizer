@@ -7,7 +7,9 @@ enum { WIDTH = 4, HEIGHT = 3 };
 static const Color BLACK_PIXEL = 0x000000;
 static const Color WHITE = 0xFFFFFF;
 static const Color RED = 0xFF0000;
+static const Color GREEN = 0x00FF00;
 static const Color BLUE = 0x0000FF;
+static const Color DARK_GREY = 0x404040;
 
 static void paint(Image *image, int x, int y, Color colour) {
     Image_PixelsMutable(image)[y * Image_Width(image) + x] = colour;
@@ -153,10 +155,84 @@ static int should_report_nothing_outside_the_image(const OutsideCase *tc) {
     return CHECK_RESULT();
 }
 
+// A strip is the clearest way to say "this many pixels of that colour": the
+// palette does not care where a colour is, only how much of the picture it
+// is, so the shape of the picture is noise in these tests.
+static Image *strip_of(const Color *colours, int count) {
+    return Image_FromPixels(colours, count, 1);
+}
+
+// One colour is one entry, not four: the count is what the picture has, so a
+// caller can tell a flat cover from a colourful one. The entry is the colour
+// itself, which also pins the averaging -- an entry reported as its bucket
+// would come back 0xE0E0E0 here.
+static int should_take_one_entry_from_a_flat_picture(void) {
+    static const Color flat[] = {WHITE, WHITE, WHITE, WHITE, WHITE, WHITE};
+    Image *image = strip_of(flat, 6);
+    CHECK_AND_FAIL(image != NULL);
+
+    ImagePalette palette = Image_Palette(image);
+    CHECK(palette.count == 1);
+    CHECK(palette.colours[0] == WHITE);
+
+    Image_Destroy(image);
+    return CHECK_RESULT();
+}
+
+// Most of the picture first, and only as many entries as there is room for:
+// the five counts here are all different, so the order is not a tie and the
+// single dark pixel is the one that has to be left out. A palette that
+// reported the colours in the order it met them, or the rarest first, would
+// come back in a different order every one of these slots.
+static int should_order_by_how_much_of_the_picture_is_that_colour(void) {
+    static const Color mixed[] = {
+        RED,       RED,   RED,   RED,  RED, // five
+        BLUE,      BLUE,  BLUE,  BLUE,      // four
+        GREEN,     GREEN, GREEN,            // three
+        WHITE,     WHITE,                   // two
+        DARK_GREY,                          // one, and so left out
+    };
+    Image *image = strip_of(mixed, 15);
+    CHECK_AND_FAIL(image != NULL);
+
+    ImagePalette palette = Image_Palette(image);
+    CHECK_AND_FAIL(palette.count == IMAGE_PALETTE_SIZE);
+    CHECK(palette.colours[0] == RED);
+    CHECK(palette.colours[1] == BLUE);
+    CHECK(palette.colours[2] == GREEN);
+    CHECK(palette.colours[3] == WHITE);
+
+    Image_Destroy(image);
+    return CHECK_RESULT();
+}
+
+// Two reds a hair apart are one colour, or a photograph of anything would
+// spend all four entries on one gradient. Grouped, they come back as their
+// average rather than as the group they fell in: (5 * 255 + 249) / 6 is 254,
+// where the group itself starts at 224.
+static int should_group_near_identical_colours(void) {
+    static const Color shades[] = {
+        RED, RED, RED, RED, RED, 0xF90000, BLUE, BLUE,
+    };
+    Image *image = strip_of(shades, 8);
+    CHECK_AND_FAIL(image != NULL);
+
+    ImagePalette palette = Image_Palette(image);
+    CHECK_AND_FAIL(palette.count == 2);
+    CHECK(channel(palette.colours[0], 16) == 254u);
+    CHECK(channel(palette.colours[0], 8) == 0u);
+    CHECK(channel(palette.colours[0], 0) == 0u);
+    CHECK(palette.colours[1] == BLUE);
+
+    Image_Destroy(image);
+    return CHECK_RESULT();
+}
+
 static int should_abort_without_an_image(void) {
     Color colour = BLACK_PIXEL;
     CHECK_ABORTS(Image_Sample(NULL, 0.0f, 0.0f, &colour));
     CHECK_ABORTS(Image_Width(NULL));
+    CHECK_ABORTS(Image_Palette(NULL));
 
     Image *image = Image_Create(WIDTH, HEIGHT);
     CHECK_AND_FAIL(image != NULL);
@@ -192,6 +268,9 @@ int main(void) {
     };
     CHECK_EACH_CASE(outside, should_report_nothing_outside_the_image);
 
+    CHECK_RUN(should_take_one_entry_from_a_flat_picture);
+    CHECK_RUN(should_order_by_how_much_of_the_picture_is_that_colour);
+    CHECK_RUN(should_group_near_identical_colours);
     CHECK_RUN(should_abort_without_an_image);
     return CHECK_RESULT();
 }

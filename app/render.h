@@ -18,12 +18,18 @@
 typedef struct {
     const AudioTrack *track; // borrowed, and it must outlive this
     const Image *cover;      // borrowed too, and NULL when there is none
+    // The cover's colours, borrowed from whoever owns the track and NULL
+    // when there are none. Borrowed rather than taken from the cover here
+    // because taking them is a pass over the whole picture: the owner does
+    // it once when the track is loaded, and a render would otherwise do it
+    // again for the same answer.
+    const ImagePalette *palette;
     FeatureTracker tracker;
     int frame;
 } RenderSource;
 
 void RenderSource_Init(RenderSource *source, const AudioTrack *track,
-                       const Image *cover);
+                       const Image *cover, const ImagePalette *palette);
 
 // Frames from the track. It reports the end of the music once the analysis
 // window would run past the last sample.
@@ -40,7 +46,6 @@ typedef struct {
 void RenderSink_Init(RenderSink *sink, Encoder *encoder,
                      const AudioTrack *track);
 
-// Frames to the file.
 FrameSink Render_FramesTo(RenderSink *sink);
 
 #endif

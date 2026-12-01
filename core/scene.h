@@ -63,6 +63,15 @@ typedef struct {
     // most files have none, and there is no track at all in the idle path.
     // Owned by whatever supplied the frame, exactly like the samples above.
     const Image *cover;
+    // The colours that cover is mostly made of, which is what gives the
+    // track its own look rather than only its own backdrop. A count of 0 is
+    // "no palette" and leaves the colours of the frame alone.
+    //
+    // Carried as a value rather than taken from the cover here, because
+    // reading it off the picture is work that belongs to the track: it
+    // cannot change until the track does, and sampling the cover is already
+    // the most expensive thing a frame does.
+    ImagePalette palette;
 
     VisualKnobs visual; // what the effects should do with the frame
 } FrameParams;
@@ -72,6 +81,16 @@ typedef struct {
 // waveform or a spectrum does. The tracker keeps its own copy of both, so
 // there is no caller buffer to outlive here.
 void FrameParams_SetMusic(FrameParams *params, const FeatureTracker *tracker);
+
+// Hands the scene the colours of the track's cover art. Taken by whoever
+// owns the track, once, when the cover is loaded -- the palette is copied in
+// rather than pointed at, because it is sixteen bytes and because a frame
+// that borrowed it would have to outlive a track change.
+//
+// A palette whose count is not between 0 and IMAGE_PALETTE_SIZE is a caller
+// that built one wrongly and aborts here, where the mistake is, rather than
+// being read as colours in a pass over the frame.
+void FrameParams_SetPalette(FrameParams *params, const ImagePalette *palette);
 
 // Where a node sits this frame: its resting pose with the bindings applied.
 typedef struct {

@@ -129,3 +129,94 @@ bool Image_Sample(const Image *image, float x, float y, Color *outColour) {
     *outColour = mix_channels(above, below, weightY);
     return true;
 }
+
+// Colours are counted in groups of the top BUCKET_BITS of every channel.
+// Three bits is eight levels a channel and 512 groups: coarse enough that
+// the hundred shades of one sky count as one colour rather than filling the
+// whole palette, fine enough to still tell a red from an orange.
+enum {
+    BUCKET_BITS = 3,
+    BUCKET_LEVELS = 1 << BUCKET_BITS,
+    BUCKET_COUNT = BUCKET_LEVELS * BUCKET_LEVELS * BUCKET_LEVELS,
+};
+
+// The sums are 64-bit because they are sums over every pixel: a 4000 x 4000
+// cover of white adds up to four billion in a channel, which a 32-bit
+// counter would wrap round without saying so.
+typedef struct {
+    unsigned long long pixels;
+    unsigned long long channelSum[3];
+} ColourGroup;
+
+// Channel 0 is RED: Color is 0x00RRGGBB, so the top byte is the first
+// channel and an index counted from bit 0 upward would be blue-first.
+static inline unsigned channel_at(Color colour, int index) {
+    return (colour >> (16 - index * 8)) & 0xFFu;
+}
+
+static int group_of(Color colour) {
+    int group = 0;
+    for (int index = 0; index < 3; index++)
+        group = group * BUCKET_LEVELS +
+                (int)(channel_at(colour, index) >> (8 - BUCKET_BITS));
+    return group;
+}
+
+static void tally_colours(const Image *image, ColourGroup *groups) {
+    int pixels = image->width * image->height;
+    for (int at = 0; at < pixels; at++) {
+        Color colour = image->pixels[at];
+        ColourGroup *group = &groups[group_of(colour)];
+        group->pixels++;
+        for (int index = 0; index < 3; index++)
+            group->channelSum[index] += channel_at(colour, index);
+    }
+}
+
+// The fullest group not yet taken, or -1 when none is left. A tie goes to
+// the lower group, so one picture always gives one palette in one order --
+// a palette that shuffled between runs would make every frame a new look.
+static int fullest_group(const ColourGroup *groups) {
+    int fullest = -1;
+    for (int at = 0; at < BUCKET_COUNT; at++) {
+        if (groups[at].pixels == 0)
+            continue;
+        if (fullest < 0 || groups[at].pixels > groups[fullest].pixels)
+            fullest = at;
+    }
+    return fullest;
+}
+
+// The group's own average colour, which is why an entry can be a colour the
+// grid has no level for: the group says which colours belong together, the
+// average says what they are.
+static Color average_of(const ColourGroup *group) {
+    assert(group->pixels > 0);
+
+    Color colour = 0;
+    for (int index = 0; index < 3; index++) {
+        unsigned long long average = group->channelSum[index] / group->pixels;
+        colour |= (Color)average << (16 - index * 8);
+    }
+    return colour;
+}
+
+ImagePalette Image_Palette(const Image *image) {
+    assert(image != NULL);
+
+    // 16 KB of counters on the stack, zeroed once per track rather than
+    // allocated: a palette has no honest "could not" value to return, so
+    // there is nothing useful to do with a failed allocation here.
+    ColourGroup groups[BUCKET_COUNT] = {0};
+    tally_colours(image, groups);
+
+    ImagePalette palette = {0};
+    for (int entry = 0; entry < IMAGE_PALETTE_SIZE; entry++) {
+        int fullest = fullest_group(groups);
+        if (fullest < 0)
+            break; // fewer colours than entries; the count says which it is
+        palette.colours[palette.count++] = average_of(&groups[fullest]);
+        groups[fullest].pixels = 0;
+    }
+    return palette;
+}

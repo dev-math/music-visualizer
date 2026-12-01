@@ -1,6 +1,7 @@
 #include "effects/palette.h"
 
 #include <assert.h>
+#include <limits.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -77,6 +78,111 @@ Color Palette_RotateHue(Color color, float radians) {
     return turn_colour(color, &rotation);
 }
 
+// Rec. 601 brightness, 0..255, with weights that sum to 256 so the shift
+// divides exactly. This is the one number a pixel and a palette entry are
+// compared on, so it is worth being the same brightness the hue rotation
+// above preserves.
+static inline int luma_of(Color colour) {
+    return (77 * channel_of(colour, 0) + 150 * channel_of(colour, 1) +
+            29 * channel_of(colour, 2)) >>
+           SHIFT;
+}
+
+// Closest in brightness; a tie goes to the entry that is more of the cover,
+// since the entries arrive most-of-the-picture first and a strict < keeps
+// the earlier one.
+static Color nearest_in_brightness(const ImagePalette *palette,
+                                   const int *entryLuma, int luma) {
+    int nearest = 0;
+    int shortest = INT_MAX;
+    for (int at = 0; at < palette->count; at++) {
+        int distance = abs(entryLuma[at] - luma);
+        if (distance < shortest) {
+            nearest = at;
+            shortest = distance;
+        }
+    }
+    return palette->colours[nearest];
+}
+
+// The entry at the brightness the pixel already has. Scaling the target
+// rather than blending straight towards it is what makes a pull this strong
+// safe inside the feedback loop: the trail can only ever take the cover's
+// COLOUR, never its light, so a white cover drains the colour out of a trail
+// instead of walking it towards white one frame at a time. Measured: the
+// unscaled version washed 8.7% of the lissajous preset out against the 2%
+// the burn-out guard allows.
+//
+// A clipped channel can only come out darker than asked for, which is the
+// safe direction, and an entry with no brightness has no hue to scale.
+static Color at_brightness(Color colour, int wanted) {
+    int own = luma_of(colour);
+    if (own == 0)
+        return colour;
+
+    int scale = (wanted << SHIFT) / own;
+    Color scaled = 0;
+    for (int index = 0; index < 3; index++) {
+        int channel = (channel_of(colour, index) * scale) >> SHIFT;
+        scaled |= (Color)clamp_channel(channel) << (16 - index * 8);
+    }
+    return scaled;
+}
+
+// Every colour the pull can aim at, worked out once and then looked up.
+// Which entry a pixel takes and how far that entry is scaled both depend on
+// nothing but the pixel's brightness, and there are only 256 of those -- so
+// the pass over the frame does a table lookup instead of a search over the
+// entries and a divide, for each of 200 000 pixels.
+typedef struct {
+    Color targetFor[256];
+    int count; // 0 for no palette, and then nothing below is read
+} TintRamp;
+
+static TintRamp ramp_of(const ImagePalette *palette) {
+    assert(palette != NULL);
+    assert(palette->count >= 0 && palette->count <= IMAGE_PALETTE_SIZE);
+
+    TintRamp ramp = {.count = palette->count};
+    int entryLuma[IMAGE_PALETTE_SIZE] = {0};
+    for (int at = 0; at < palette->count; at++)
+        entryLuma[at] = luma_of(palette->colours[at]);
+
+    for (int luma = 0; luma < 256; luma++) {
+        Color entry = nearest_in_brightness(palette, entryLuma, luma);
+        ramp.targetFor[luma] = at_brightness(entry, luma);
+    }
+    return ramp;
+}
+
+// Rounded, not truncated: at a weight of nothing a colour has to come back
+// as itself, and a tint that lost half a bit a frame would walk the whole
+// frame darker for free (the bilinear weight bug, again).
+static inline Color pull_towards(Color colour, Color target, int weight) {
+    Color pulled = 0;
+    for (int index = 0; index < 3; index++) {
+        int from = channel_of(colour, index);
+        int to = channel_of(target, index);
+        int mixed = (from * (ONE - weight) + to * weight + ONE / 2) >> SHIFT;
+        pulled |= (Color)clamp_channel(mixed) << (16 - index * 8);
+    }
+    return pulled;
+}
+
+static inline Color tint_colour(Color colour, const TintRamp *ramp,
+                                int weight) {
+    return pull_towards(colour, ramp->targetFor[luma_of(colour)], weight);
+}
+
+Color Palette_TintToward(Color colour, const ImagePalette *palette,
+                         int weight) {
+    TintRamp ramp = ramp_of(palette);
+    if (ramp.count == 0 || weight <= 0)
+        return colour;
+
+    return tint_colour(colour, &ramp, weight);
+}
+
 float Palette_TurnFor(const AudioFeatures *audio, float driftPerSecond,
                       float elapsedSeconds) {
     assert(audio != NULL);
@@ -108,21 +214,66 @@ static float elapsed_since_last_frame(PaletteState *palette, float seconds) {
     return elapsed;
 }
 
+// Everything this frame does to a colour, worked out before the pass over
+// the frame rather than per pixel: how far to turn the hue, and how far to
+// pull towards the track's own colours.
+typedef struct {
+    HueRotation rotation;
+    bool turning;
+    TintRamp ramp;
+    int pull;
+} FramePaint;
+
+// Nothing to pull when the track has no cover, and nothing yet on the first
+// frame of a run, where no time has passed to pull over.
+static int pull_for(const ImagePalette *palette, float elapsedSeconds) {
+    if (palette->count == 0 || elapsedSeconds <= 0.0f)
+        return 0;
+
+    float part = PALETTE_COVER_PULL * elapsedSeconds;
+    return part >= 1.0f ? ONE : (int)(part * ONE + 0.5f);
+}
+
+static FramePaint paint_for(const FrameParams *params, float elapsed) {
+    float radians =
+        Palette_TurnFor(&params->audio, params->visual.paletteDrift, elapsed);
+
+    FramePaint paint = {.turning = radians != 0.0f,
+                        .ramp = ramp_of(&params->palette),
+                        .pull = pull_for(&params->palette, elapsed)};
+    if (paint.turning)
+        paint.rotation = rotation_of(radians);
+    return paint;
+}
+
+// The preset's turn first and the track's colours after it, so the pull
+// lands on the colour the frame is actually going to be: the other order
+// would turn the cover's own colours away again every frame.
+static inline Color paint_colour(Color colour, const FramePaint *paint) {
+    if (paint->turning)
+        colour = turn_colour(colour, &paint->rotation);
+    if (paint->pull > 0)
+        colour = tint_colour(colour, &paint->ramp, paint->pull);
+    return colour;
+}
+
+static void paint_frame(Framebuffer *fb, const FramePaint *paint) {
+    int pixelCount = Framebuffer_Width(fb) * Framebuffer_Height(fb);
+    Color *pixels = Framebuffer_PixelsMutable(fb);
+    for (int at = 0; at < pixelCount; at++)
+        pixels[at] = paint_colour(pixels[at], paint);
+}
+
 static void palette_render(void *state, Framebuffer *fb,
                            const FrameContext *frame) {
     PaletteState *palette = state;
     float elapsed = elapsed_since_last_frame(palette, frame->params.seconds);
-    float radians = Palette_TurnFor(&frame->params.audio,
-                                    frame->params.visual.paletteDrift, elapsed);
-    if (radians == 0.0f)
+
+    FramePaint paint = paint_for(&frame->params, elapsed);
+    if (!paint.turning && paint.pull == 0)
         return; // nothing asked for, so nothing read and nothing written
 
-    HueRotation rotation = rotation_of(radians);
-    int width = Framebuffer_Width(fb);
-    int height = Framebuffer_Height(fb);
-    Color *pixels = Framebuffer_PixelsMutable(fb);
-    for (int i = 0; i < width * height; i++)
-        pixels[i] = turn_colour(pixels[i], &rotation);
+    paint_frame(fb, &paint);
 }
 
 const Plugin *Palette_Plugin(void) {

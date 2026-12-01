@@ -811,6 +811,37 @@ static int should_hand_the_scene_the_music_it_measured(void) {
     return CHECK_RESULT();
 }
 
+// The cover's colours are COPIED in, not borrowed: the track that supplied
+// them is freed the moment mpd moves on, and the frame is coloured with them
+// a stage later.
+static int should_hand_the_scene_the_covers_colours(void) {
+    ImagePalette cover = {.colours = {0xFF0000, 0x0000FF}, .count = 2};
+
+    FrameParams params = {0};
+    FrameParams_SetPalette(&params, &cover);
+    CHECK(params.palette.count == 2);
+    CHECK(params.palette.colours[0] == 0xFF0000);
+    CHECK(params.palette.colours[1] == 0x0000FF);
+
+    cover.colours[0] = 0x00FF00;
+    CHECK(params.palette.colours[0] == 0xFF0000);
+    return CHECK_RESULT();
+}
+
+// A count the palette cannot hold is a caller that built one wrongly, and it
+// fails here rather than being read as colours by an effect.
+static int should_refuse_a_palette_that_cannot_be(void) {
+    FrameParams params = {0};
+    ImagePalette tooMany = {.count = IMAGE_PALETTE_SIZE + 1};
+    ImagePalette negative = {.count = -1};
+
+    CHECK_ABORTS(FrameParams_SetPalette(&params, &tooMany));
+    CHECK_ABORTS(FrameParams_SetPalette(&params, &negative));
+    CHECK_ABORTS(FrameParams_SetPalette(&params, NULL));
+    CHECK_ABORTS(FrameParams_SetPalette(NULL, &tooMany));
+    return CHECK_RESULT();
+}
+
 int main(void) {
     static const BindingCase bindings[] = {
         {.name = "bass swells every axis",
@@ -894,6 +925,8 @@ int main(void) {
     CHECK_RUN(should_shade_a_mesh_in_more_than_one_tone);
     CHECK_RUN(should_shade_alternate_facets);
     CHECK_RUN(should_hand_the_scene_the_music_it_measured);
+    CHECK_RUN(should_hand_the_scene_the_covers_colours);
+    CHECK_RUN(should_refuse_a_palette_that_cannot_be);
     CHECK_RUN(should_draw_a_waveform_across_the_frame);
     CHECK_RUN(should_draw_nothing_without_music);
     CHECK_RUN(should_walk_the_source_it_was_asked_for);

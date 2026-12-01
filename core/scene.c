@@ -11,6 +11,13 @@ void FrameParams_SetMusic(FrameParams *params, const FeatureTracker *tracker) {
     params->spectrum = FeatureTracker_Spectrum(tracker, &params->spectrumCount);
 }
 
+void FrameParams_SetPalette(FrameParams *params, const ImagePalette *palette) {
+    assert(params != NULL && palette != NULL);
+    assert(palette->count >= 0 && palette->count <= IMAGE_PALETTE_SIZE);
+
+    params->palette = *palette;
+}
+
 static float source_value(SceneSource source, const FrameParams *params) {
     switch (source) {
     case SCENE_SOURCE_SECONDS:
@@ -150,9 +157,6 @@ static float dot(Vector3f a, Vector3f b) {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
-// How brightly lit a point on the surface is, given which way it faces in
-// the model's own space and how the model sits in the world.
-//
 // The normal has to be taken into world space before it can be compared with
 // the light, and as a DIRECTION: it must not pick up the model's position, or
 // moving the model would relight it. Renormalising afterwards is what makes a
@@ -252,9 +256,8 @@ static Color shaded(Color color, bool darker) {
     return dimmed;
 }
 
-// The grid is walked cell by cell, each cell split into two triangles. The
-// function is evaluated per corner, so neighbouring cells agree on the
-// corners they share and the surface has no seams.
+// The surface function is evaluated per corner, so neighbouring cells agree
+// on the corners they share and the surface has no seams.
 static void draw_surface_node(Framebuffer *fb, const SceneNode *node,
                               Mat4 transform, const FrameParams *params) {
     assert(node->surface != NULL);

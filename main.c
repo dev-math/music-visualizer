@@ -54,6 +54,10 @@ static const float PRESET_HARD_CUT = 2.2f;
 typedef struct {
     AudioTrack track;
     Image *cover; // the track's cover art, or NULL when it has none
+    // Its colours, taken once when the cover is loaded: a picture's colours
+    // cannot change until the picture does, and reading them is a pass over
+    // every pixel of it. An empty palette is what no cover looks like.
+    ImagePalette palette;
     FeatureTracker tracker;
     bool hasAudio;
     FrameClock clock;
@@ -95,6 +99,7 @@ static bool listen(Playback *playback, FrameParams *params) {
         playback->track.sampleCount, played, playback->track.sampleRate);
     FrameParams_SetMusic(params, &playback->tracker);
     params->cover = playback->cover;
+    FrameParams_SetPalette(params, &playback->palette);
     return true;
 }
 
@@ -293,6 +298,8 @@ static bool open_playback(const Options *options, Playback *playback) {
     if (!Decoder_LoadTrack(options->track, &playback->track))
         return false;
     playback->cover = load_cover(options->track);
+    if (playback->cover != NULL)
+        playback->palette = Image_Palette(playback->cover);
     if (options->videoPath == NULL)
         playback->hasAudio = Speaker_Open(playback->track.sampleRate);
     return true;
@@ -353,7 +360,7 @@ static bool render_to_video(const Options *options, Pipeline *pipeline,
 
     RenderSource source;
     RenderSink sink;
-    RenderSource_Init(&source, track, playback->cover);
+    RenderSource_Init(&source, track, playback->cover, &playback->palette);
     RenderSink_Init(&sink, encoder, track);
 
     bool shown = run_show(pipeline, options, Render_FramesFrom(&source),

@@ -45,4 +45,31 @@ Color *Image_PixelsMutable(Image *image);
 // whose edges faded to black would wear a dark halo.
 bool Image_Sample(const Image *image, float x, float y, Color *outColour);
 
+// How many colours a palette taken from a picture holds. Four is enough for
+// a cover's colours to read as that cover's, and few enough that matching a
+// pixel against all of them is a handful of comparisons -- which matters
+// because the one place that does the matching is a pass over the frame.
+enum { IMAGE_PALETTE_SIZE = 4 };
+
+// The colours a picture is mostly made of, most of the picture first. A
+// count of 0 means no palette at all (there is no cover), and a picture of
+// one flat colour gives exactly one entry: the count is what the picture
+// has, not a promise of four.
+typedef struct {
+    Color colours[IMAGE_PALETTE_SIZE];
+    int count;
+} ImagePalette;
+
+// The colours `image` is mostly made of. Colours are grouped coarsely before
+// being counted, so the near-identical shades of one gradient count as one
+// colour instead of spending the whole palette; each entry is then the
+// average of its group, not the group itself, so nothing is quantised.
+//
+// Pure, and deterministic for the same pixels -- which is what lets it be
+// taken ONCE per track and carried in the frame's parameters. Sampling a
+// cover per frame is already the most expensive thing in the pipeline; doing
+// it again for a palette that cannot change until the track does would be
+// paying twice for an answer that never moves.
+ImagePalette Image_Palette(const Image *image);
+
 #endif // DRAW_IMAGE_H

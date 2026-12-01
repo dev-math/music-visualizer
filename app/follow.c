@@ -39,6 +39,10 @@ struct Follow {
     Stream *stream;            // the sound itself, as the player plays it
     char loaded[MPD_PATH_MAX]; // the song we have already dealt with
     Image *cover;              // its cover art, or NULL when it has none
+    // The colours of that cover, taken once when it arrives rather than once
+    // a frame: they cannot change until the song does, and reading them is a
+    // pass over every pixel of the picture.
+    ImagePalette palette;
     FeatureTracker tracker;
     AudioFeatures heard; // what the windows that last arrived measured
     double heardAt;      // clock reading when they did
@@ -109,12 +113,15 @@ static bool load_current_song(Follow *follow) {
     // leaving its picture on screen over the song that just started.
     Image_Destroy(follow->cover);
     follow->cover = NULL;
+    follow->palette = (ImagePalette){0};
     snprintf(follow->loaded, sizeof follow->loaded, "%s", follow->status.file);
     if (follow->status.file[0] == '\0')
         return true;
 
     bool broken = false;
     follow->cover = load_cover(follow->mpd, follow->status.file, &broken);
+    if (follow->cover != NULL)
+        follow->palette = Image_Palette(follow->cover);
     if (!broken)
         fprintf(stderr, "following %s\n", follow->status.file);
     return !broken;
@@ -168,6 +175,7 @@ static void measure(Follow *follow, double now, FrameParams *outParams) {
     // doing: the cover came from MPD rather than from the song file, so a
     // track whose sound never arrives still has its picture.
     outParams->cover = follow->cover;
+    FrameParams_SetPalette(outParams, &follow->palette);
     hear(follow, now);
 
     // Sound that stopped arriving is a player that stopped playing, was
