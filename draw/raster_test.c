@@ -510,7 +510,6 @@ static int should_blend_the_shade_across_the_triangle(void) {
                              lit(brightB, 1.0f), RED);
     dump_image(fb);
 
-    // Each corner carries its own shade.
     CHECK(pixel_at(fb, dark.x, dark.y) == 0x000000);
     CHECK(pixel_at(fb, brightA.x, brightA.y) == RED);
     CHECK(pixel_at(fb, brightB.x, brightB.y) == RED);
@@ -685,7 +684,6 @@ static int should_draw_a_dot(const dotTestCases *tc) {
     return CHECK_RESULT();
 }
 
-// A dot of one pixel is one pixel, at the place it was asked for.
 static int should_put_a_single_dot_where_it_was_asked(void) {
     Framebuffer *fb = Framebuffer_Create(TEST_WIDTH, TEST_HEIGHT);
     CHECK_AND_FAIL(fb != NULL);

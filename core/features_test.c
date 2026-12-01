@@ -15,7 +15,6 @@ static void fill_sine(float *window, int count, float frequency,
         window[i] = amplitude * sinf(2.0f * PI * frequency * i / RATE);
 }
 
-// Which bin a frequency lands in: k = f * N / rate.
 static int bin_of(float frequency) {
     return (int)lroundf(frequency * N / RATE);
 }
@@ -374,9 +373,7 @@ static int should_keep_bands_inside_the_unit_range(void) {
     return CHECK_RESULT();
 }
 
-// Without a track the app still has to animate, so the stand-in must move
-// and must stay in the same range as the real thing.
-// The gap this closes. A frame at 30 fps advances the cursor 1470 samples
+// The gap this closes: a frame at 30 fps advances the cursor 1470 samples
 // while a window is 1024, so sampling one window per frame steps straight
 // over a third of the track -- and a kick that lands in the step is never
 // seen at all. Here the only sound in the track sits in the window between

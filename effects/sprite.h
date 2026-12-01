@@ -45,7 +45,6 @@ typedef struct {
 SpritePlacement Sprite_PlacementFor(int coverWidth, int coverHeight,
                                     int frameWidth, int frameHeight);
 
-// Draws the cover into fb as the placement says.
 void Sprite_Apply(Framebuffer *fb, const Image *cover,
                   SpritePlacement placement);
 

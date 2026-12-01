@@ -104,7 +104,6 @@ static bool parse_face_corner(const char **cursor, int verticesReadSoFar,
     return true;
 }
 
-// Parses the "x y z" after a "v " keyword.
 static bool parse_vertex_position(const char *positionText,
                                   Vector3f *outPosition) {
     float coordinates[3];

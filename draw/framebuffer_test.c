@@ -250,7 +250,6 @@ static int should_add_light_into_a_pixel(const additiveCase *c) {
     Framebuffer_AddPixel(fb, at, c->added);
 
     CHECK(Framebuffer_Pixels(fb)[1 * 4 + 2] == c->expected);
-    // Its neighbours are untouched.
     CHECK(Framebuffer_Pixels(fb)[1 * 4 + 1] == BLACK);
     CHECK(Framebuffer_Pixels(fb)[1 * 4 + 3] == BLACK);
 

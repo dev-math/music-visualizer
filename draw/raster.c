@@ -258,11 +258,6 @@ void Draw_FilledTriangleDepth(Framebuffer *fb, Vertex v0, Vertex v1, Vertex v2,
         area = -area;
     }
 
-    // Clipping the box is all the clipping a bounding-box rasteriser needs:
-    // the barycentric test already decides coverage per pixel, so dropping
-    // the rows and columns outside the frame leaves exactly the visible part
-    // of the triangle and every write lands in bounds. No new corners, and
-    // nothing to interpolate along a cut edge.
     bool flat = v0.shade == VERTEX_UNSHADED && v1.shade == VERTEX_UNSHADED &&
                 v2.shade == VERTEX_UNSHADED;
 

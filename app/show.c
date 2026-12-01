@@ -60,9 +60,6 @@ static unsigned next_random(unsigned *seed) {
     return (*seed >> 16) & 0x7FFFu;
 }
 
-// Never the same preset twice in a row: a change the viewer cannot see is
-// worse than no change at all. Drawn from the others, so with two presets it
-// alternates and with one it stays put.
 // How long the preset starting now is held for: the base time plus its own
 // slice of the jitter. Drawn from the seeded generator rather than the
 // clock, so a render stays reproducible frame for frame.
